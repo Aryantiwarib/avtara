@@ -1,0 +1,9 @@
+flask
+flask-cors
+python-dotenv
+requests
+pymongo
+faster-whisper
+sounddevice
+numpy
+pyttsx3

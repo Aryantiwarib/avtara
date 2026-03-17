@@ -318,14 +318,11 @@
 
 
 
-
 import { useRef, useState, useEffect } from "react";
 import { v4 as uuidv4 } from "uuid";
 
-// Read API key from environment variable
+// ElevenLabs config
 const ELEVENLABS_API_KEY = import.meta.env.REACT_APP_ELEVENLABS_API_KEY || "";
-
-// Hardcoded voice ID for "Adam" (free voice)
 const ADAM_VOICE_ID = "pNInz6obpgDQGcFmaJgB";
 
 export default function App() {
@@ -336,31 +333,25 @@ export default function App() {
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isTTSLoading, setIsTTSLoading] = useState(false);
-  const [isThinking, setIsThinking] = useState(false); // new: shows when waiting for response
+  const [isThinking, setIsThinking] = useState(false);
 
   // Audio refs
   const audioContext = useRef(null);
   const source = useRef(null);
   const processor = useRef(null);
   const stream = useRef(null);
-
-  // Recording buffer and VAD
   const audioBuffer = useRef([]);
   const silenceTimer = useRef(null);
   const isSending = useRef(false);
-
-  // TTS state
-  const isSpeaking = useRef(false);
-
-  // Abort controller for fetch
   const abortController = useRef(null);
+  const isSpeaking = useRef(false); // true while TTS playing or preparing
 
   // VAD settings
-  const SILENCE_THRESHOLD = 0.02;        // increased for better noise rejection
+  const SILENCE_THRESHOLD = 0.03;        // higher = less sensitive
   const SILENCE_DURATION = 700;           // 700ms silence triggers send
-  const MIN_AUDIO_LENGTH = 0.5 * 16000;   // 0.5 seconds minimum
+  const MIN_AUDIO_LENGTH = 0.5 * 16000;   // 0.5 seconds
+  const MIN_RMS = 0.02;                   // ignore audio below this energy
 
-  // Get current chat messages
   const currentChat = conversations.find(c => c.id === currentChatId);
   const messages = currentChat ? currentChat.messages : [];
 
@@ -368,7 +359,7 @@ export default function App() {
   async function startRecording() {
     if (isRecording) return;
 
-    // If there's an ongoing request, abort it
+    // Abort any ongoing request
     if (abortController.current) {
       abortController.current.abort();
       abortController.current = null;
@@ -381,18 +372,17 @@ export default function App() {
       audioContext.current = new AudioContext({ sampleRate: 16000 });
       stream.current = await navigator.mediaDevices.getUserMedia({ audio: true });
       source.current = audioContext.current.createMediaStreamSource(stream.current);
-
       processor.current = audioContext.current.createScriptProcessor(4096, 1, 1);
       audioBuffer.current = [];
 
       processor.current.onaudioprocess = (e) => {
-        // If assistant is speaking or TTS loading, discard audio to avoid feedback
+        // Block mic while assistant is speaking OR preparing TTS
         if (isSpeaking.current || isTTSLoading) return;
 
         const data = e.inputBuffer.getChannelData(0);
         audioBuffer.current.push(...data);
 
-        // Simple VAD: compute RMS
+        // Compute RMS for this chunk
         let sum = 0;
         for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
         const rms = Math.sqrt(sum / data.length);
@@ -400,9 +390,7 @@ export default function App() {
         if (rms < SILENCE_THRESHOLD) {
           // Silence detected
           if (!silenceTimer.current) {
-            silenceTimer.current = setTimeout(() => {
-              sendAudioBuffer();
-            }, SILENCE_DURATION);
+            silenceTimer.current = setTimeout(() => sendAudioBuffer(), SILENCE_DURATION);
           }
         } else {
           // Speech detected: clear silence timer
@@ -426,17 +414,15 @@ export default function App() {
 
     // Cancel any ongoing TTS
     if (isSpeaking.current) {
-      speechSynthesis.cancel();
+      window.speechSynthesis.cancel();
       isSpeaking.current = false;
     }
 
-    // Clear silence timer
     if (silenceTimer.current) {
       clearTimeout(silenceTimer.current);
       silenceTimer.current = null;
     }
 
-    // Disconnect and close audio context
     if (processor.current) processor.current.disconnect();
     if (source.current) source.current.disconnect();
     if (stream.current) stream.current.getTracks().forEach(t => t.stop());
@@ -446,7 +432,6 @@ export default function App() {
 
     setIsRecording(false);
 
-    // Send any remaining audio if option is true and buffer not empty
     if (sendRemaining && audioBuffer.current.length >= MIN_AUDIO_LENGTH) {
       await sendAudioBuffer(true);
     } else {
@@ -455,14 +440,19 @@ export default function App() {
   }
 
   async function sendAudioBuffer(force = false) {
-    // If already sending, ignore
     if (isSending.current) return;
 
     const buffer = audioBuffer.current;
     audioBuffer.current = []; // reset for next utterance
+
+    // Minimum length check
     if (!force && buffer.length < MIN_AUDIO_LENGTH) return;
 
-    // If there's an ongoing request, abort it
+    // Energy check – ignore very quiet audio (noise)
+    const rms = Math.sqrt(buffer.reduce((sum, val) => sum + val * val, 0) / buffer.length);
+    if (!force && rms < MIN_RMS) return;
+
+    // Abort any previous request
     if (abortController.current) {
       abortController.current.abort();
       abortController.current = null;
@@ -470,9 +460,8 @@ export default function App() {
 
     isSending.current = true;
     setIsProcessing(true);
-    setIsThinking(true); // show thinking indicator
+    setIsThinking(true);
 
-    // Create new AbortController for this request
     abortController.current = new AbortController();
 
     try {
@@ -487,7 +476,6 @@ export default function App() {
         signal: abortController.current.signal
       });
 
-      // Clear the abort controller reference if this request completed
       abortController.current = null;
 
       if (!res.ok) {
@@ -497,7 +485,6 @@ export default function App() {
       }
 
       const data = await res.json();
-      // Add messages to current chat
       setConversations(prev => prev.map(conv =>
         conv.id === currentChatId
           ? {
@@ -511,10 +498,8 @@ export default function App() {
           : conv
       ));
 
-      // Turn off thinking indicator once we have response
       setIsThinking(false);
 
-      // Use ElevenLabs TTS if key exists, otherwise fallback
       if (ELEVENLABS_API_KEY) {
         await speakElevenLabs(data.assistant);
       } else {
@@ -530,13 +515,12 @@ export default function App() {
     } finally {
       isSending.current = false;
       setIsProcessing(false);
-      // Don't turn off isThinking here – it's already off in success/error
     }
   }
 
-  // --- ElevenLabs TTS with Adam voice ---
+  // --- ElevenLabs TTS ---
   async function speakElevenLabs(text) {
-    isSpeaking.current = true;
+    isSpeaking.current = true;    // block mic immediately
     setIsTTSLoading(true);
 
     try {
@@ -556,11 +540,7 @@ export default function App() {
         }
       );
 
-      if (!res.ok) {
-        const errorText = await res.text();
-        console.error(`ElevenLabs TTS error (${res.status}):`, errorText);
-        throw new Error(`TTS failed with status ${res.status}`);
-      }
+      if (!res.ok) throw new Error(`TTS failed: ${res.status}`);
 
       const audioBlob = await res.blob();
       const audioUrl = URL.createObjectURL(audioBlob);
@@ -591,7 +571,7 @@ export default function App() {
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.onend = () => { isSpeaking.current = false; };
     utterance.onerror = () => { isSpeaking.current = false; };
-    speechSynthesis.speak(utterance);
+    window.speechSynthesis.speak(utterance);
   }
 
   // WAV encoding (unchanged)
@@ -635,7 +615,6 @@ export default function App() {
 
   function switchChat(id) {
     if (isRecording) stopRecording(false);
-    // Abort any ongoing request
     if (abortController.current) {
       abortController.current.abort();
       abortController.current = null;
@@ -651,7 +630,7 @@ export default function App() {
     ));
   }
 
-  // Cleanup on unmount
+  // Cleanup
   useEffect(() => {
     return () => {
       if (isRecording) stopRecording(false);
@@ -709,7 +688,6 @@ export default function App() {
       <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: 20 }}>
         <h2>🎤 Avatara Voice Assistant</h2>
 
-        {/* Control Buttons & Status */}
         <div style={{ marginBottom: 20, display: "flex", alignItems: "center", gap: 15 }}>
           {!isRecording ? (
             <button
@@ -763,7 +741,6 @@ export default function App() {
           ))}
         </div>
 
-        {/* Hint */}
         <p style={{ color: "#666", fontSize: "0.9em", marginTop: 10 }}>
           {isRecording
             ? "Speak naturally – I'll respond when you pause. You can interrupt me anytime."

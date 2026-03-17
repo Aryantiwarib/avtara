@@ -1,28 +1,26 @@
-import { useRef, useState, useEffect,Suspense } from "react";
+import { useRef, useState, useEffect, Suspense } from "react";
 import { v4 as uuidv4 } from "uuid";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls, useGLTF, useAnimations } from "@react-three/drei";
 import * as THREE from "three";
 
-// ---------- ElevenLabs Configuration ----------
-// Add your API key to .env: REACT_APP_ELEVENLABS_API_KEY=your_key_here
-const ELEVENLABS_API_KEY = import.meta.env.REACT_APP_ELEVENLABS_API_KEY || "";
-const ADAM_VOICE_ID = "pNInz6obpgDQGcFmaJgB"; // Free voice "Adam"
+// ------------------ ElevenLabs Config ------------------
+const ELEVENLABS_API_KEY = "sk_9bc9f59512a8e982db0f7a53cc27dcc00b96ed9ba75424b5";
+const ADAM_VOICE_ID = "pNInz6obpgDQGcFmaJgB";
 
-// ---------- Avatar Component (with lip sync) ----------
-function Avatar({ isTalking }) {
+// ------------------ Avatar Component ------------------
+function Avatar({ isTalking, smile = 0 }) {
   const group = useRef();
   const faceMeshes = useRef([]);
+  const bones = useRef({});
   const blinkTimer = useRef(0);
   const talkTimer = useRef(0);
   const mouthOpenValue = useRef(0);
 
-  // Load your avatar and animation
   const { scene: avatar } = useGLTF("/newA.glb");
   const { animations } = useGLTF("/idealANIMATION.glb");
   const { actions, mixer } = useAnimations(animations, avatar);
 
-  // Play idle animation
   useEffect(() => {
     if (actions) {
       const names = Object.keys(actions);
@@ -32,7 +30,6 @@ function Avatar({ isTalking }) {
     }
   }, [actions]);
 
-  // Center avatar (optional, adjust if needed)
   useEffect(() => {
     const box = new THREE.Box3().setFromObject(avatar);
     const center = new THREE.Vector3();
@@ -40,43 +37,44 @@ function Avatar({ isTalking }) {
     avatar.position.sub(center);
   }, [avatar]);
 
-  // Collect all meshes that have morph targets (face)
   useEffect(() => {
     const meshes = [];
     avatar.traverse((o) => {
       if (o.isMesh && o.morphTargetDictionary) meshes.push(o);
     });
     faceMeshes.current = meshes;
-    console.log("Found face meshes:", meshes.length);
   }, [avatar]);
 
-  // Animation loop for lip sync and blinking
+  useEffect(() => {
+    avatar.traverse((obj) => {
+      if (obj.isBone) bones.current[obj.name] = obj;
+    });
+  }, [avatar]);
+
   useFrame((_, delta) => {
     if (mixer) mixer.update(delta);
 
-    // Mouth movement when talking
     if (isTalking) {
-      talkTimer.current += delta * 12; // speed of mouth movement
+      talkTimer.current += delta * 12;
       mouthOpenValue.current = 0.2 + 0.5 * Math.abs(Math.sin(talkTimer.current));
     } else {
       mouthOpenValue.current = 0;
       talkTimer.current = 0;
     }
 
-    // Blinking (every ~3 seconds)
     blinkTimer.current += delta;
     const blink = (blinkTimer.current % 3) < 0.12 ? 1 : 0;
 
-    // Apply morph targets to all face meshes
     faceMeshes.current.forEach((mesh) => {
       const dict = mesh.morphTargetDictionary;
       const influences = mesh.morphTargetInfluences;
 
-      // Jaw/Mouth
       const jawIdx = dict.jawOpen ?? dict.mouthOpen;
       if (jawIdx !== undefined) influences[jawIdx] = mouthOpenValue.current;
 
-      // Eye blinks
+      const smileIdx = dict.mouthSmile ?? dict.mouthSmileLeft ?? dict.mouthSmileRight;
+      if (smileIdx !== undefined) influences[smileIdx] = smile;
+
       const eyeLIdx = dict.eyeBlinkLeft ?? dict.eyeBlink_L;
       const eyeRIdx = dict.eyeBlinkRight ?? dict.eyeBlink_R;
       if (eyeLIdx !== undefined) influences[eyeLIdx] = blink;
@@ -91,25 +89,35 @@ function Avatar({ isTalking }) {
   );
 }
 
-// ---------- Simple Camera (fixed position) ----------
-function CameraManager() {
+// ------------------ Camera Manager ------------------
+function CameraManager({ closeView }) {
   const { camera } = useThree();
+
   useEffect(() => {
-    camera.position.set(0, 7, 6);
-    camera.lookAt(0, 3, 0);
-  }, [camera]);
+    if (closeView) {
+      camera.position.set(0, 4.6, 2.4);
+      camera.lookAt(0, 4.5, 0);
+    } else {
+      camera.position.set(0, 7, 6);
+      camera.lookAt(0, 3, 0);
+    }
+  }, [closeView, camera]);
+
   return null;
 }
 
-// ---------- Main Component ----------
-export default function AvatarVoiceMinimal() {
+// ------------------ Main App ------------------
+export default function AppWithAvatar() {
+  const [conversations, setConversations] = useState([
+    { id: uuidv4(), name: "New Chat", messages: [] }
+  ]);
+  const [currentChatId, setCurrentChatId] = useState(conversations[0].id);
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isTTSLoading, setIsTTSLoading] = useState(false);
+  const [isThinking, setIsThinking] = useState(false);
   const [avatarTalking, setAvatarTalking] = useState(false);
-
-  // Single conversation ID for the whole session
-  const conversationId = useRef(uuidv4());
+  const [closeView, setCloseView] = useState(false);
 
   // Audio refs
   const audioContext = useRef(null);
@@ -120,19 +128,29 @@ export default function AvatarVoiceMinimal() {
   const silenceTimer = useRef(null);
   const isSending = useRef(false);
   const abortController = useRef(null);
+  const isSpeaking = useRef(false); // blocks mic during TTS
 
   // VAD settings
-  const SILENCE_THRESHOLD = 0.02;
-  const SILENCE_DURATION = 700;        // ms of silence to trigger send
-  const MIN_AUDIO_LENGTH = 0.5 * 16000; // 0.5 seconds minimum
+  const SILENCE_THRESHOLD = 0.03;        // higher = less sensitive
+  const SILENCE_DURATION = 700;           // 700ms silence triggers send
+  const MIN_AUDIO_LENGTH = 0.5 * 16000;   // 0.5 seconds
+  const MIN_RMS = 0.02;                   // ignore audio below this energy
 
-  // ---------- Audio Recording with VAD ----------
+  const currentChat = conversations.find(c => c.id === currentChatId);
+  const messages = currentChat ? currentChat.messages : [];
+
+  // --- Audio Recording ---
   async function startRecording() {
     if (isRecording) return;
+
+    // Abort any ongoing request
     if (abortController.current) {
       abortController.current.abort();
       abortController.current = null;
     }
+    setIsThinking(false);
+    setIsProcessing(false);
+    setIsTTSLoading(false);
 
     try {
       audioContext.current = new AudioContext({ sampleRate: 16000 });
@@ -142,24 +160,21 @@ export default function AvatarVoiceMinimal() {
       audioBuffer.current = [];
 
       processor.current.onaudioprocess = (e) => {
-        // Ignore audio while the assistant is speaking
-        if (avatarTalking || isTTSLoading) return;
+        // Block mic while speaking or preparing TTS
+        if (isSpeaking.current || isTTSLoading) return;
 
         const data = e.inputBuffer.getChannelData(0);
         audioBuffer.current.push(...data);
 
-        // Simple RMS-based VAD
         let sum = 0;
         for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
         const rms = Math.sqrt(sum / data.length);
 
         if (rms < SILENCE_THRESHOLD) {
-          // Silence detected – start a timer
           if (!silenceTimer.current) {
             silenceTimer.current = setTimeout(() => sendAudioBuffer(), SILENCE_DURATION);
           }
         } else {
-          // Speech detected – clear timer
           if (silenceTimer.current) {
             clearTimeout(silenceTimer.current);
             silenceTimer.current = null;
@@ -172,24 +187,23 @@ export default function AvatarVoiceMinimal() {
       setIsRecording(true);
     } catch (err) {
       console.error("Failed to start recording:", err);
-      alert("Microphone access failed. Please check permissions.");
     }
   }
 
-  async function stopRecording() {
+  async function stopRecording(sendRemaining = true) {
     if (!isRecording) return;
 
-    // Cancel any ongoing speech
-    if (avatarTalking) {
+    if (isSpeaking.current) {
       window.speechSynthesis.cancel();
+      isSpeaking.current = false;
       setAvatarTalking(false);
     }
 
-    // Clear timers and close audio context
     if (silenceTimer.current) {
       clearTimeout(silenceTimer.current);
       silenceTimer.current = null;
     }
+
     if (processor.current) processor.current.disconnect();
     if (source.current) source.current.disconnect();
     if (stream.current) stream.current.getTracks().forEach(t => t.stop());
@@ -198,16 +212,26 @@ export default function AvatarVoiceMinimal() {
     }
 
     setIsRecording(false);
-    audioBuffer.current = []; // discard any remaining audio
+
+    if (sendRemaining && audioBuffer.current.length >= MIN_AUDIO_LENGTH) {
+      await sendAudioBuffer(true);
+    } else {
+      audioBuffer.current = [];
+    }
   }
 
-  async function sendAudioBuffer() {
+  async function sendAudioBuffer(force = false) {
     if (isSending.current) return;
+
     const buffer = audioBuffer.current;
     audioBuffer.current = [];
-    if (buffer.length < MIN_AUDIO_LENGTH) return;
 
-    // Abort any ongoing request
+    if (!force && buffer.length < MIN_AUDIO_LENGTH) return;
+
+    // Energy check – ignore very quiet audio (noise)
+    const rms = Math.sqrt(buffer.reduce((sum, val) => sum + val * val, 0) / buffer.length);
+    if (!force && rms < MIN_RMS) return;
+
     if (abortController.current) {
       abortController.current.abort();
       abortController.current = null;
@@ -215,6 +239,7 @@ export default function AvatarVoiceMinimal() {
 
     isSending.current = true;
     setIsProcessing(true);
+    setIsThinking(true);
 
     abortController.current = new AbortController();
 
@@ -222,7 +247,7 @@ export default function AvatarVoiceMinimal() {
       const wavBlob = encodeWAV(buffer);
       const form = new FormData();
       form.append("audio", wavBlob);
-      form.append("conversation_id", conversationId.current);
+      form.append("conversation_id", currentChatId);
 
       const res = await fetch("http://localhost:8000/voice-chat", {
         method: "POST",
@@ -239,25 +264,42 @@ export default function AvatarVoiceMinimal() {
       }
 
       const data = await res.json();
+      setConversations(prev => prev.map(conv =>
+        conv.id === currentChatId
+          ? {
+              ...conv,
+              messages: [
+                ...conv.messages,
+                { role: "user", text: data.user },
+                { role: "ai", text: data.assistant }
+              ]
+            }
+          : conv
+      ));
 
-      // Use ElevenLabs if available, otherwise fallback to browser TTS
+      setIsThinking(false);
+
       if (ELEVENLABS_API_KEY) {
         await speakElevenLabs(data.assistant);
       } else {
         fallbackSpeak(data.assistant);
       }
     } catch (err) {
-      if (err.name !== "AbortError") {
+      if (err.name === "AbortError") {
+        console.log("Previous request aborted.");
+      } else {
         console.error("Network error:", err);
       }
+      setIsThinking(false);
     } finally {
       isSending.current = false;
       setIsProcessing(false);
     }
   }
 
-  // ---------- ElevenLabs TTS with avatar lip sync ----------
+  // --- ElevenLabs TTS with avatar control ---
   async function speakElevenLabs(text) {
+    isSpeaking.current = true;    // block mic immediately
     setAvatarTalking(true);
     setIsTTSLoading(true);
 
@@ -294,23 +336,30 @@ export default function AvatarVoiceMinimal() {
       });
     } catch (err) {
       console.error("ElevenLabs error:", err);
-      fallbackSpeak(text); // fallback
+      fallbackSpeak(text);
     } finally {
+      isSpeaking.current = false;
       setAvatarTalking(false);
       setIsTTSLoading(false);
     }
   }
 
-  // ---------- Fallback browser TTS (avatar still moves) ----------
   function fallbackSpeak(text) {
+    isSpeaking.current = true;
     setAvatarTalking(true);
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.onend = () => setAvatarTalking(false);
-    utterance.onerror = () => setAvatarTalking(false);
+    utterance.onend = () => {
+      isSpeaking.current = false;
+      setAvatarTalking(false);
+    };
+    utterance.onerror = () => {
+      isSpeaking.current = false;
+      setAvatarTalking(false);
+    };
     window.speechSynthesis.speak(utterance);
   }
 
-  // ---------- WAV encoding (from float32 samples) ----------
+  // WAV encoding
   function encodeWAV(samples) {
     const buffer = new ArrayBuffer(44 + samples.length * 2);
     const view = new DataView(buffer);
@@ -342,80 +391,163 @@ export default function AvatarVoiceMinimal() {
     }
   }
 
-  // Cleanup on unmount
+  // Chat management
+  function createNewChat() {
+    const newChat = { id: uuidv4(), name: "New Chat", messages: [] };
+    setConversations([...conversations, newChat]);
+    setCurrentChatId(newChat.id);
+  }
+
+  function switchChat(id) {
+    if (isRecording) stopRecording(false);
+    if (abortController.current) {
+      abortController.current.abort();
+      abortController.current = null;
+    }
+    setIsThinking(false);
+    setCurrentChatId(id);
+    audioBuffer.current = [];
+  }
+
+  function updateChatName(id, name) {
+    setConversations(prev => prev.map(conv =>
+      conv.id === id ? { ...conv, name } : conv
+    ));
+  }
+
+  // Cleanup
   useEffect(() => {
     return () => {
-      if (isRecording) stopRecording();
+      if (isRecording) stopRecording(false);
       if (abortController.current) abortController.current.abort();
     };
   }, []);
 
-  // Toggle recording on button click
-  const toggleRecording = () => {
-    if (isRecording) {
-      stopRecording();
-    } else {
-      startRecording();
-    }
-  };
-
-  // ---------- Render ----------
   return (
     <div style={{ width: "100vw", height: "100vh", position: "relative" }}>
-      {/* 3D Canvas */}
-      <Canvas>
-        <CameraManager />
+      <Canvas camera={{ position: [0, 7, 6], fov: 30 }}>
+        <CameraManager closeView={closeView} />
         <ambientLight intensity={1} />
         <directionalLight position={[5, 5, 5]} intensity={1} />
         <Suspense fallback={null}>
-          <Avatar isTalking={avatarTalking} />
+          <Avatar isTalking={avatarTalking} smile={0} />
         </Suspense>
         <OrbitControls
           enablePan={false}
-          enableZoom={true}
-          enableRotate={true}
+          enableZoom={!closeView}
+          enableRotate={!closeView}
           minPolarAngle={Math.PI / 2.2}
           maxPolarAngle={Math.PI / 2}
         />
       </Canvas>
 
-      {/* Single Button at Bottom */}
+      {/* Overlay UI */}
       <div style={{
         position: "absolute",
-        bottom: 40,
-        left: "50%",
-        transform: "translateX(-50%)",
-        zIndex: 10,
-        textAlign: "center"
+        top: 0,
+        left: 0,
+        width: "100%",
+        height: "100%",
+        pointerEvents: "none"
       }}>
-        <button
-          onClick={toggleRecording}
-          disabled={isProcessing || isTTSLoading}
-          style={{
-            padding: "15px 30px",
-            fontSize: "18px",
-            borderRadius: "50px",
-            border: "none",
-            background: isRecording ? "#ff4444" : "#4CAF50",
-            color: "white",
-            cursor: "pointer",
-            boxShadow: "0 4px 6px rgba(0,0,0,0.3)"
-          }}
-        >
-          {isRecording ? "🔴 Stop Conversation" : "🎤 Start Conversation"}
-        </button>
+        {/* Top bar */}
+        <div style={{
+          position: "absolute",
+          top: 20,
+          left: 20,
+          right: 20,
+          display: "flex",
+          gap: 10,
+          pointerEvents: "auto",
+          background: "rgba(0,0,0,0.6)",
+          padding: 10,
+          borderRadius: 8,
+          color: "white",
+          zIndex: 10
+        }}>
+          <button onClick={createNewChat} style={{ padding: "5px 10px" }}>+ New Chat</button>
+          {!isRecording ? (
+            <button onClick={startRecording} disabled={isProcessing || isTTSLoading}>
+              🎙 Start
+            </button>
+          ) : (
+            <button onClick={() => stopRecording(true)} disabled={isProcessing || isTTSLoading}>
+              ⏹ Stop
+            </button>
+          )}
+          <button onClick={() => setCloseView(v => !v)}>
+            {closeView ? "👤 Full View" : "🔍 Face View"}
+          </button>
+          {isRecording && <span style={{ color: "red" }}>🔴 Recording</span>}
+          {isThinking && <span style={{ color: "orange" }}>🤔 Thinking</span>}
+          {avatarTalking && <span style={{ color: "lightgreen" }}>🗣 Speaking</span>}
+        </div>
 
-        {/* Status messages */}
-        {(isProcessing || isTTSLoading) && (
-          <div style={{ color: "white", marginTop: 10, textShadow: "1px 1px 2px black" }}>
-            {isTTSLoading ? "Speaking..." : "Processing..."}
-          </div>
-        )}
-        {!ELEVENLABS_API_KEY && (
-          <div style={{ color: "#ffaa00", marginTop: 10, textShadow: "1px 1px 2px black" }}>
-            ⚠️ ElevenLabs key missing – using browser voice (lips still move)
-          </div>
-        )}
+        {/* Chat messages (bottom left) */}
+        <div style={{
+          position: "absolute",
+          bottom: 20,
+          left: 20,
+          width: 300,
+          maxHeight: 400,
+          overflowY: "auto",
+          background: "rgba(0,0,0,0.7)",
+          color: "white",
+          padding: 10,
+          borderRadius: 8,
+          pointerEvents: "auto",
+          zIndex: 10
+        }}>
+          {messages.map((m, i) => (
+            <div key={i} style={{
+              marginBottom: 8,
+              textAlign: m.role === "user" ? "right" : "left"
+            }}>
+              <span style={{
+                display: "inline-block",
+                padding: "5px 10px",
+                borderRadius: 15,
+                background: m.role === "user" ? "#007bff" : "#444",
+                color: "white"
+              }}>
+                {m.text}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        {/* Conversation selector (right side) */}
+        <div style={{
+          position: "absolute",
+          top: 80,
+          right: 20,
+          width: 250,
+          background: "rgba(0,0,0,0.7)",
+          color: "white",
+          padding: 10,
+          borderRadius: 8,
+          pointerEvents: "auto",
+          zIndex: 10,
+          maxHeight: 300,
+          overflowY: "auto"
+        }}>
+          <h4>Conversations</h4>
+          {conversations.map(conv => (
+            <div
+              key={conv.id}
+              onClick={() => switchChat(conv.id)}
+              style={{
+                padding: 5,
+                margin: 2,
+                background: conv.id === currentChatId ? "#555" : "transparent",
+                cursor: "pointer",
+                borderRadius: 4
+              }}
+            >
+              {conv.name}
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

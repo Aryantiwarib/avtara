@@ -1,6 +1,6 @@
 import { useRef, useState, useEffect } from "react";
 
-const ELEVENLABS_API_KEY = "sk_9bc9f59512a8e982db0f7a53cc27dcc00b96ed9ba75424b5";
+const ELEVENLABS_API_KEY = "sk_54d6301361028069cdb9b3ef5ce958bc874b6e1fb21904fe";
 const ADAM_VOICE_ID = "pNInz6obpgDQGcFmaJgB";
 
 export default function VoiceAssistant({ currentChatId, onNewMessage, onSpeakingChange }) {
@@ -8,6 +8,7 @@ export default function VoiceAssistant({ currentChatId, onNewMessage, onSpeaking
   const [isProcessing, setIsProcessing] = useState(false);
   const [isTTSLoading, setIsTTSLoading] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
 
   // Audio refs
   const audioContext = useRef(null);
@@ -176,57 +177,115 @@ export default function VoiceAssistant({ currentChatId, onNewMessage, onSpeaking
   }
 
   // --- ElevenLabs TTS ---
-  async function speakElevenLabs(text) {
-    isSpeaking.current = true;
-    setIsTTSLoading(true);
+async function speakElevenLabs(text) {
+  isSpeaking.current = true;
+  setIsTTSLoading(true);
+  onSpeakingChange?.(true);
 
-    try {
-      const res = await fetch(
-        `https://api.elevenlabs.io/v1/text-to-speech/${ADAM_VOICE_ID}`,
-        {
-          method: "POST",
-          headers: {
-            "xi-api-key": ELEVENLABS_API_KEY,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            text,
-            model_id: "eleven_multilingual_v2",
-            voice_settings: { stability: 0.5, similarity_boost: 0.5 }
-          })
-        }
-      );
+  try {
+    const res = await fetch(
+      `https://api.elevenlabs.io/v1/text-to-speech/${ADAM_VOICE_ID}`,
+      {
+        method: "POST",
+        headers: {
+          "xi-api-key": ELEVENLABS_API_KEY,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          text,
+          model_id: "eleven_multilingual_v2",
+          voice_settings: { stability: 0.5, similarity_boost: 0.5 }
+        })
+      }
+    );
 
-      if (!res.ok) throw new Error(`TTS failed: ${res.status}`);
+    if (!res.ok) {
+  const errText = await res.text();
+  console.error("ElevenLabs ERROR:", errText);
+  throw new Error(`TTS failed`);
+}
 
-      const audioBlob = await res.blob();
-      const audioUrl = URL.createObjectURL(audioBlob);
-      const audio = new Audio(audioUrl);
+    const audioBlob = await res.blob();
+    const audioUrl = URL.createObjectURL(audioBlob);
+    const audio = new Audio(audioUrl);
 
-      await new Promise((resolve, reject) => {
-        audio.onended = () => {
-          URL.revokeObjectURL(audioUrl);
-          resolve();
-        };
-        audio.onerror = reject;
-        audio.play().catch(reject);
-      });
-    } catch (err) {
-      console.error("ElevenLabs error:", err);
-      fallbackSpeak(text);
-    } finally {
-      isSpeaking.current = false;
-      setIsTTSLoading(false);
+    // 🎧 Create analyser
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const source = ctx.createMediaElementSource(audio);
+    const analyser = ctx.createAnalyser();
+
+    analyser.fftSize = 512;
+    const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+    source.connect(analyser);
+    analyser.connect(ctx.destination);
+
+    // 🔥 Real-time loop
+    function updateMouth() {
+      analyser.getByteFrequencyData(dataArray);
+
+      let sum = 0;
+      for (let i = 0; i < dataArray.length; i++) {
+        sum += dataArray[i];
+      }
+
+      const avg = sum / dataArray.length;
+      const normalized = avg / 255; // 0 → 1
+
+      setAudioLevel(normalized);
+
+      if (!audio.paused) {
+        requestAnimationFrame(updateMouth);
+      }
     }
-  }
 
-  function fallbackSpeak(text) {
-    isSpeaking.current = true;
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.onend = () => { isSpeaking.current = false; };
-    utterance.onerror = () => { isSpeaking.current = false; };
-    window.speechSynthesis.speak(utterance);
+    audio.onplay = () => {
+      updateMouth();
+    };
+
+    await new Promise((resolve, reject) => {
+      audio.onended = () => {
+        URL.revokeObjectURL(audioUrl);
+        setAudioLevel(0);
+        onSpeakingChange?.(false);
+        isSpeaking.current = false;
+        setIsTTSLoading(false);
+        resolve();
+      };
+
+      audio.onerror = reject;
+
+      audio.play().catch(reject);
+    });
+
+  } catch (err) {
+    console.error(err);
+    setAudioLevel(0);
+    onSpeakingChange?.(false);
+    isSpeaking.current = false;
+    setIsTTSLoading(false);
+    fallbackSpeak(text);
   }
+}
+
+function fallbackSpeak(text) {
+  isSpeaking.current = true;
+  onSpeakingChange?.(true); // 🔥 START
+
+  const utterance = new SpeechSynthesisUtterance(text);
+
+  utterance.onend = () => {
+    isSpeaking.current = false;
+    onSpeakingChange?.(false); // 🔥 STOP
+  };
+
+  utterance.onerror = () => {
+    isSpeaking.current = false;
+    onSpeakingChange?.(false);
+  };
+
+  window.speechSynthesis.speak(utterance);
+}
 
   // WAV encoding
   function encodeWAV(samples) {
@@ -268,12 +327,13 @@ export default function VoiceAssistant({ currentChatId, onNewMessage, onSpeaking
     };
   }, []);
 
-  return {
-    isRecording,
-    isProcessing,
-    isTTSLoading,
-    isThinking,
-    startRecording,
-    stopRecording,
-  };
+ return {
+  isRecording,
+  isProcessing,
+  isTTSLoading,
+  isThinking,
+  startRecording,
+  stopRecording,
+  audioLevel, // 🔥 ADD THIS
+};
 }

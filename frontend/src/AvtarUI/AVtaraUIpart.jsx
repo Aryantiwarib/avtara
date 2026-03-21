@@ -157,7 +157,6 @@
 
 
 /////////// with out namaste 
-
 import { useRef, useEffect } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useGLTF, useAnimations } from "@react-three/drei";
@@ -166,23 +165,28 @@ import * as THREE from "three";
 export default function Avatar({ isTalking, audioLevel = 0, smile = 0 }) {
   const group = useRef();
   const faceMeshes = useRef([]);
-  const blinkTimer = useRef(0);
-  const talkTimer = useRef(0);
-  const mouthOpenValue = useRef(0);
+  const mouthValue = useRef(0);
+
+  const blinkValue = useRef(0);
+  const blinkDirection = useRef(0);
+  const nextBlinkTime = useRef(0);
+
+  const headBone = useRef(null);
 
   const { scene: avatar } = useGLTF("/newA.glb");
   const { animations } = useGLTF("/idealANIMATION.glb");
 
   const { mixer } = useAnimations(animations, avatar);
 
-  // ▶️ Play idle animation
+  // =========================
+  // ▶️ Idle animation
   useEffect(() => {
     if (!mixer || !animations.length) return;
-
-    const idleAction = mixer.clipAction(animations[0], avatar);
-    idleAction.reset().fadeIn(0.5).play();
+    const idle = mixer.clipAction(animations[0], avatar);
+    idle.reset().fadeIn(0.5).play();
   }, [mixer, animations, avatar]);
 
+  // =========================
   // 📍 Center avatar
   useEffect(() => {
     const box = new THREE.Box3().setFromObject(avatar);
@@ -191,52 +195,129 @@ export default function Avatar({ isTalking, audioLevel = 0, smile = 0 }) {
     avatar.position.sub(center);
   }, [avatar]);
 
+  // =========================
   // 🎭 Collect morph meshes
   useEffect(() => {
     const meshes = [];
+
     avatar.traverse((o) => {
-      if (o.isMesh && o.morphTargetDictionary) meshes.push(o);
+      if (o.isMesh && o.morphTargetDictionary) {
+        meshes.push(o);
+
+        // 🔥 DEBUG (runs once)
+        console.log("Morph Targets:", o.morphTargetDictionary);
+      }
     });
+
     faceMeshes.current = meshes;
   }, [avatar]);
 
-  // 🔄 Animation loop
-  useFrame((_, delta) => {
+  // =========================
+  // 👀 Head tracking
+  useEffect(() => {
+    avatar.traverse((obj) => {
+      if (
+        obj.isBone &&
+        (obj.name.toLowerCase().includes("head") ||
+          obj.name.toLowerCase().includes("neck"))
+      ) {
+        headBone.current = obj;
+      }
+    });
+  }, [avatar]);
+
+  // =========================
+  // 👁️ Blink timing
+  useEffect(() => {
+    nextBlinkTime.current = Math.random() * 2 + 1;
+  }, []);
+
+  // =========================
+  // 🔄 LOOP
+  useFrame((state, delta) => {
     if (mixer) mixer.update(delta);
 
-    // 🗣️ Lip sync (fake but smooth)
+    // =========================
+    // 🗣️ SMART MOUTH CONTROL
+
     if (isTalking) {
-  // 🔥 Smooth audio-driven movement
-  const smooth = THREE.MathUtils.lerp(
-    mouthOpenValue.current,
-    audioLevel * 1.2, // amplify
-    0.4
-  );
+      const target = audioLevel;
 
-  mouthOpenValue.current = smooth;
-} else {
-  mouthOpenValue.current = 0;
-}
+      // 🔥 responsive but smooth
+      mouthValue.current = THREE.MathUtils.lerp(
+        mouthValue.current,
+        target,
+        0.6
+      );
+    } else {
+      mouthValue.current = THREE.MathUtils.lerp(
+        mouthValue.current,
+        0,
+        0.3
+      );
+    }
 
-    // 👁️ Blink
-    blinkTimer.current += delta;
-    const blink = (blinkTimer.current % 3) < 0.12 ? 1 : 0;
+    // =========================
+    // 👁️ BLINK
+    const time = state.clock.elapsedTime;
 
+    if (time > nextBlinkTime.current) {
+      blinkDirection.current = 1;
+      nextBlinkTime.current = time + Math.random() * 3 + 2;
+    }
+
+    if (blinkDirection.current === 1) {
+      blinkValue.current += delta * 10;
+      if (blinkValue.current >= 1) {
+        blinkValue.current = 1;
+        blinkDirection.current = -1;
+      }
+    } else if (blinkDirection.current === -1) {
+      blinkValue.current -= delta * 10;
+      if (blinkValue.current <= 0) {
+        blinkValue.current = 0;
+        blinkDirection.current = 0;
+      }
+    }
+
+    const blink = Math.sin(blinkValue.current * Math.PI);
+
+    // =========================
+    // 👀 HEAD TRACKING
+    if (headBone.current) {
+      const target = new THREE.Vector3();
+      state.camera.getWorldPosition(target);
+
+      const current = headBone.current.getWorldPosition(new THREE.Vector3());
+
+      const lookAtMatrix = new THREE.Matrix4();
+      lookAtMatrix.lookAt(current, target, headBone.current.up);
+
+      const targetQuat = new THREE.Quaternion().setFromRotationMatrix(
+        lookAtMatrix
+      );
+
+      headBone.current.quaternion.slerp(targetQuat, 0.05);
+    }
+
+    // =========================
+    // 🎯 APPLY MORPHS
     faceMeshes.current.forEach((mesh) => {
       const dict = mesh.morphTargetDictionary;
       const influences = mesh.morphTargetInfluences;
       if (!dict || !influences) return;
 
-      // 👄 Mouth (robust mapping)
-      const jawIdx =
+      // 🔥 AUTO DETECT MOUTH TARGET
+      const mouthIndex =
         dict.jawOpen ??
         dict.mouthOpen ??
+        dict.open ??
         dict.viseme_aa ??
-        dict.viseme_A ??
-        dict.open;
+        dict.AA ??
+        dict.Open;
 
-      if (jawIdx !== undefined) {
-        influences[jawIdx] = mouthOpenValue.current;
+      if (mouthIndex !== undefined) {
+        influences[mouthIndex] = mouthValue.current;
       }
 
       // 🙂 Smile
@@ -250,8 +331,15 @@ export default function Avatar({ isTalking, audioLevel = 0, smile = 0 }) {
       }
 
       // 👁️ Eyes
-      const eyeLIdx = dict.eyeBlinkLeft ?? dict.eyeBlink_L;
-      const eyeRIdx = dict.eyeBlinkRight ?? dict.eyeBlink_R;
+      const eyeLIdx =
+        dict.eyeBlinkLeft ??
+        dict.eyeBlink_L ??
+        dict.Blink_L;
+
+      const eyeRIdx =
+        dict.eyeBlinkRight ??
+        dict.eyeBlink_R ??
+        dict.Blink_R;
 
       if (eyeLIdx !== undefined) influences[eyeLIdx] = blink;
       if (eyeRIdx !== undefined) influences[eyeRIdx] = blink;

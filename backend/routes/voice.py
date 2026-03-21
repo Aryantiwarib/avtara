@@ -236,7 +236,7 @@ def voice_chat():
             user_text = result["text"].strip()
             detected_lang = result.get("language")
         else:
-            segments, info = model.transcribe(audio)
+            segments, info = model.transcribe(audio,language="hi")
             user_text = " ".join(seg.text for seg in segments).strip()
             detected_lang = info.language if info else None
 

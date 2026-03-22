@@ -173,6 +173,8 @@ export default function Avatar({ isTalking, audioLevel = 0, smile = 0 }) {
 
   const headBone = useRef(null);
 
+  const hasCentered = useRef(false); 
+
   const { scene: avatar } = useGLTF("/newA.glb");
   const { animations } = useGLTF("/idealANIMATION.glb");
 
@@ -188,12 +190,12 @@ export default function Avatar({ isTalking, audioLevel = 0, smile = 0 }) {
 
   // =========================
   // 📍 Center avatar
-  useEffect(() => {
-    const box = new THREE.Box3().setFromObject(avatar);
-    const center = new THREE.Vector3();
-    box.getCenter(center);
-    avatar.position.sub(center);
-  }, [avatar]);
+  // useEffect(() => {
+  //   const box = new THREE.Box3().setFromObject(avatar);
+  //   const center = new THREE.Vector3();
+  //   box.getCenter(center);
+  //   avatar.position.sub(center);
+  // }, [avatar]);
 
   // =========================
   // 🎭 Collect morph meshes
@@ -240,22 +242,18 @@ export default function Avatar({ isTalking, audioLevel = 0, smile = 0 }) {
     // =========================
     // 🗣️ SMART MOUTH CONTROL
 
-    if (isTalking) {
-      const target = audioLevel;
-
-      // 🔥 responsive but smooth
-      mouthValue.current = THREE.MathUtils.lerp(
-        mouthValue.current,
-        target,
-        0.6
-      );
-    } else {
-      mouthValue.current = THREE.MathUtils.lerp(
-        mouthValue.current,
-        0,
-        0.3
-      );
-    }
+if (isTalking) {
+  // Amplify audioLevel more aggressively
+  const amplified = Math.min(1, audioLevel * 2.5);
+  // Ensure at least a little opening even on quiet sounds
+  const minOpen = 0.2;
+  const target = Math.max(minOpen, amplified);
+  // Faster reaction
+  mouthValue.current = THREE.MathUtils.lerp(mouthValue.current, target, 0.9);
+} else {
+  // Quick close
+  mouthValue.current = THREE.MathUtils.lerp(mouthValue.current, 0, 0.7);
+}
 
     // =========================
     // 👁️ BLINK

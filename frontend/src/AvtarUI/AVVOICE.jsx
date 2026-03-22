@@ -664,7 +664,7 @@ const {
           <Sparkles count={30} scale={6} size={2} speed={0.2} />
 
           <Suspense fallback={null}>
-            <group position={[0, -1.2, 0]}>
+            <group position={[0, -3.7, 0]}>
               {/* <Avatar isTalking={avatarTalking} audioLevel={audioLevel} /> */}
               <Avatar
   isTalking={avatarTalking}

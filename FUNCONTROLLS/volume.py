@@ -36,4 +36,4 @@ def unmute():
 # increase_volume()
 # decrease_volume()
 # mute()
-# unmute()
+unmute()

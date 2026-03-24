@@ -77,13 +77,9 @@
 
 
 
-
-
-
-
-# ///////
 import time
 from backend.db.mongo import chat_collection
+
 
 def save_message(conversation_id, role, message):
     chat_collection.insert_one({
@@ -93,11 +89,24 @@ def save_message(conversation_id, role, message):
         "created_at": time.time()
     })
 
-def get_recent_messages(conversation_id, limit=5):
+
+def get_recent_messages(conversation_id, limit=6):
     msgs = chat_collection.find(
         {"conversation_id": conversation_id}
     ).sort("created_at", -1).limit(limit)
+
     return list(reversed([
         {"role": m["role"], "content": m["message"]}
         for m in msgs
     ]))
+
+
+def get_full_conversation(conversation_id):
+    msgs = chat_collection.find(
+        {"conversation_id": conversation_id}
+    ).sort("created_at", 1)
+
+    return [
+        {"role": m["role"], "content": m["message"]}
+        for m in msgs
+    ]

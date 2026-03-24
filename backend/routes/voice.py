@@ -191,6 +191,7 @@ def voice_chat():
     try:
         audio_file = request.files.get("audio")
         conversation_id = request.form.get("conversation_id")
+        user_lang = request.form.get("lang")  # optional, from frontend
 
         if not audio_file:
             return jsonify({"error": "No audio received"}), 400
@@ -236,7 +237,7 @@ def voice_chat():
             user_text = result["text"].strip()
             detected_lang = result.get("language")
         else:
-            segments, info = model.transcribe(audio,language="hi")
+            segments, info = model.transcribe(audio)
             user_text = " ".join(seg.text for seg in segments).strip()
             detected_lang = info.language if info else None
 
@@ -244,25 +245,27 @@ def voice_chat():
         print(f"STT ({STT_BACKEND}): {t4 - t3:.2f}s, language: {detected_lang}")
         print("Transcribed text:", user_text)
 
+        # If user explicitly selected a language, override detected language
+        if user_lang:
+            detected_lang = user_lang
+
         if not user_text:
             return jsonify({
                 "user": "",
                 "assistant": "I couldn't hear you clearly. Please speak again."
             })
 
-        # Get assistant reply – this function will check for disconnect before saving
+        # Get assistant reply – pass detected language
         reply = ask_groq(conversation_id, user_text, detected_lang)
         t5 = time.time()
         print(f"LLM: {t5 - t4:.2f}s")
 
-        # If the client disconnected during processing, we might still have a reply,
-        # but ask_groq would have skipped saving. We'll still return the reply,
-        # but the frontend will ignore it because it aborted the fetch.
         total_time = time.time() - total_start
         print(f"TOTAL backend time: {total_time:.2f}s")
         return jsonify({
             "user": user_text,
-            "assistant": reply
+            "assistant": reply,
+            "language": detected_lang or "en"
         })
 
     except Exception as e:

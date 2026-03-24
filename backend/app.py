@@ -27,6 +27,8 @@ app.register_blueprint(chat_bp)
 
 
 
+
+
 socketio = SocketIO(app, async_mode="threading",cors_allowed_origins="http://localhost:5173")
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ def start_voice(data):
     start_session(sid)
     buffers[sid] = []
 
+
 @socketio.on("audio_chunk")
 def receive_audio(data):
     sid = data["session_id"]
@@ -30,20 +31,21 @@ def receive_audio(data):
     samples = np.array(buffers[sid], dtype=np.float32)
     buffers[sid] = []
 
-    text = transcribe_audio(samples)
+    text, lang = transcribe_audio(samples)
 
     if not text:
         return
 
     emit("user_text", text)
 
-    reply = ask_groq(sid, text)
+    reply = ask_groq(sid, text, lang)
 
     if is_cancelled(sid):
         return
 
     emit("assistant_text", reply)
     speak(reply)
+
 
 @socketio.on("interrupt")
 def interrupt(data):

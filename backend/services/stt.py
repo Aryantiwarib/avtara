@@ -3,10 +3,16 @@ from faster_whisper import WhisperModel
 
 model = WhisperModel("small", compute_type="int8")
 
+
 def transcribe_audio(samples):
     audio = np.array(samples, dtype="float32")
+
     if len(audio) < 16000:
         return None, None
-    segments, info = model.transcribe(audio,language="hi")
+
+    segments, info = model.transcribe(audio)  # ✅ auto detect language
+
     text = " ".join(seg.text for seg in segments).strip()
-    return text, info.language if info else None
+    lang = info.language if info else None
+
+    return text, lang

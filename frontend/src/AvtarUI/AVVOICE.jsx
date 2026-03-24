@@ -387,8 +387,6 @@
 
 
 
-
-
 import { useRef, useState, useEffect, Suspense } from "react";
 import { v4 as uuidv4 } from "uuid";
 import { Canvas, useThree } from "@react-three/fiber";
@@ -399,7 +397,7 @@ import {
   ContactShadows,
 } from "@react-three/drei";
 import Avatar from "./AVtaraUIpart";
-import VoiceAssistant from "./VoiceAssPart"; // adjust import if needed
+import VoiceAssistant from "./VoiceAssPart";
 
 // 🎥 Camera Manager
 function CameraManager({ closeView }) {
@@ -428,7 +426,14 @@ export default function AppWithAvatar() {
   const currentChat = conversations.find(c => c.id === currentChatId);
   const messages = currentChat ? currentChat.messages : [];
 
+  // Temporary user message shown while recording/processing
+  const [currentUserText, setCurrentUserText] = useState("");
+
+  // Language state
+  const [selectedLanguage, setSelectedLanguage] = useState("en");
+
   function handleNewMessage({ user, assistant }) {
+    // Append the user message (final) and assistant message to the conversation
     setConversations(prev =>
       prev.map(conv =>
         conv.id === currentChatId
@@ -443,39 +448,56 @@ export default function AppWithAvatar() {
           : conv
       )
     );
+    // Clear the temporary user text
+    setCurrentUserText("");
   }
 
   function createNewChat() {
     const newChat = { id: uuidv4(), name: "New Chat", messages: [] };
     setConversations([...conversations, newChat]);
     setCurrentChatId(newChat.id);
+    setCurrentUserText(""); // clear pending text
   }
 
   function switchChat(id) {
     setCurrentChatId(id);
+    setCurrentUserText(""); // clear pending text when switching chats
+  }
+
+  function renameChat(id, newName) {
+    setConversations(prev =>
+      prev.map(conv =>
+        conv.id === id ? { ...conv, name: newName } : conv
+      )
+    );
   }
 
   // ================= AVATAR =================
   const [avatarTalking, setAvatarTalking] = useState(false);
   const [closeView, setCloseView] = useState(false);
 
-const {
-  isRecording,
-  isProcessing,
-  isTTSLoading,
-  isThinking,
-  startRecording,
-  stopRecording,
-  audioLevel,
-  currentViseme   // ✅ ADD THIS
-} = VoiceAssistant({
-  currentChatId,
-  onNewMessage: handleNewMessage,
-  onSpeakingChange: setAvatarTalking,
-});
+  const {
+    isRecording,
+    isProcessing,
+    isThinking,
+    startRecording,
+    stopRecording,
+    audioLevel,
+  } = VoiceAssistant({
+    currentChatId,
+    onNewMessage: handleNewMessage,
+    onSpeakingChange: setAvatarTalking,
+    language: selectedLanguage,
+    // When user starts recording, we clear any previous temporary text
+    onRecordingStart: () => setCurrentUserText(""),
+    // When we get the final user transcript (before sending to LLM)
+    onUserTranscript: (text) => setCurrentUserText(text),
+  });
 
   // ================= SIDEBAR =================
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [editingChatId, setEditingChatId] = useState(null);
+  const [editName, setEditName] = useState("");
 
   // ================= BACKGROUND =================
   const [bg, setBg] = useState("/christmas_photo_studio_01_4k.hdr");
@@ -483,26 +505,13 @@ const {
   const [openBg, setOpenBg] = useState(false);
 
   const backgrounds = [
-    {
-      name: "Studio",
-      url: "/christmas_photo_studio_01_4k.hdr",
-      preview: "/preview1.jpg",
-    },
-    {
-      name: "Bay",
-      url: "/golden_bay_4k.hdr",
-      preview: "/preview2.jpg",
-    },
-    {
-      name: "Room",
-      url: "/ferndale_studio_11_4k.hdr",
-      preview: "/preview3.jpg",
-    },
+    { name: "Studio", url: "/christmas_photo_studio_01_4k.hdr", preview: "/preview1.jpg" },
+    { name: "Bay", url: "/golden_bay_4k.hdr", preview: "/preview2.jpg" },
+    { name: "Room", url: "/ferndale_studio_11_4k.hdr", preview: "/preview3.jpg" },
   ];
 
   return (
     <div className="w-screen h-screen flex bg-black">
-
       {/* ================= SIDEBAR ================= */}
       <div
         className={`absolute left-4 top-4 h-[90%] w-72
@@ -520,6 +529,20 @@ const {
         <button onClick={createNewChat} className="bg-white/10 p-2 rounded-lg">
           + New Chat
         </button>
+
+        {/* Language Selector */}
+        <div className="flex flex-col gap-1">
+          <label htmlFor="language" className="text-sm">Language</label>
+          <select
+            id="language"
+            value={selectedLanguage}
+            onChange={(e) => setSelectedLanguage(e.target.value)}
+            className="bg-white/20 p-2 rounded"
+          >
+            <option value="en">English</option>
+            <option value="hi">Hindi</option>
+          </select>
+        </div>
 
         {!isRecording ? (
           <button onClick={startRecording} className="bg-green-500 p-2 rounded-lg">
@@ -540,12 +563,43 @@ const {
           {conversations.map(conv => (
             <div
               key={conv.id}
-              onClick={() => switchChat(conv.id)}
-              className={`p-2 rounded cursor-pointer ${
+              className={`p-2 rounded cursor-pointer flex justify-between items-center ${
                 conv.id === currentChatId ? "bg-white/20" : ""
               }`}
             >
-              {conv.name}
+              {editingChatId === conv.id ? (
+                <input
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  onBlur={() => {
+                    if (editName.trim()) renameChat(conv.id, editName);
+                    setEditingChatId(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      if (editName.trim()) renameChat(conv.id, editName);
+                      setEditingChatId(null);
+                    }
+                  }}
+                  className="bg-black/50 text-white px-2 py-1 rounded"
+                  autoFocus
+                />
+              ) : (
+                <span onClick={() => switchChat(conv.id)} className="flex-1">
+                  {conv.name}
+                </span>
+              )}
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setEditingChatId(conv.id);
+                  setEditName(conv.name);
+                }}
+                className="text-xs text-gray-300 hover:text-white"
+              >
+                ✏️
+              </button>
             </div>
           ))}
         </div>
@@ -563,32 +617,21 @@ const {
 
       {/* ================= MAIN ================= */}
       <div className="flex-1 relative">
-
-        {/* 💬 CHAT CARD (UPDATED WITH STATUS) */}
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-[500px] max-h-[300px]
+        {/* 💬 CHAT CARD – positioned on the RIGHT side */}
+        <div className="absolute bottom-6 right-6 w-[500px] max-h-[300px]
                         bg-white/10 backdrop-blur-md text-white
                         rounded-2xl p-4 overflow-y-auto
                         border border-white/20 shadow-xl z-10 space-y-2">
+          {isRecording && <div className="text-red-400 text-sm">🔴 Recording...</div>}
+          {isProcessing && <div className="text-yellow-400 text-sm">⚙️ Processing...</div>}
+          {isThinking && <div className="text-orange-400 text-sm">🤔 Thinking...</div>}
+          {avatarTalking && <div className="text-green-400 text-sm">🗣 Speaking...</div>}
 
-          {/* STATUS MESSAGES */}
-          {isRecording && (
-            <div className="text-red-400 text-sm">🔴 Recording...</div>
-          )}
-          {isProcessing && (
-            <div className="text-yellow-400 text-sm">⚙️ Processing...</div>
-          )}
-          {isThinking && (
-            <div className="text-orange-400 text-sm">🤔 Thinking...</div>
-          )}
-          {avatarTalking && (
-            <div className="text-green-400 text-sm">🗣 Speaking...</div>
-          )}
-
-          {/* CHAT MESSAGES */}
-          {messages.length === 0 && (
+          {messages.length === 0 && !currentUserText && (
             <div className="text-center text-gray-400">No messages yet</div>
           )}
 
+          {/* Render all messages */}
           {messages.map((m, i) => (
             <div
               key={i}
@@ -607,18 +650,25 @@ const {
               </div>
             </div>
           ))}
+
+          {/* Show temporary user message while recording/processing */}
+          {currentUserText && (
+            <div className="flex justify-end">
+              <div className="px-3 py-2 rounded-xl max-w-[70%] bg-blue-500">
+                {currentUserText}
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* RIGHT PANEL */}
+        {/* RIGHT PANEL (Features) – unchanged */}
         <div className="absolute right-6 top-1/4 flex flex-col gap-4 z-10">
-
           <div
             onClick={() => setOpenMain(!openMain)}
             className="w-44 h-20 bg-white/10 backdrop-blur-md text-white rounded-2xl p-4 cursor-pointer"
           >
             Features ⬇️
           </div>
-
           {openMain && (
             <div
               onClick={() => setOpenBg(!openBg)}
@@ -627,7 +677,6 @@ const {
               Background ⬇️
             </div>
           )}
-
           {openBg && (
             <div className="max-h-64 overflow-y-auto flex flex-col gap-3">
               {backgrounds.map((item, i) => (
@@ -653,29 +702,18 @@ const {
         {/* ================= 3D ================= */}
         <Canvas camera={{ position: [0, 1.6, 3], fov: 38 }}>
           <CameraManager closeView={closeView} />
-
           <Suspense fallback={null}>
             <Environment files={bg} background intensity={1} />
           </Suspense>
-
           <ambientLight intensity={0.3} />
           <directionalLight position={[2, 5, 2]} intensity={0.8} />
-
           <Sparkles count={30} scale={6} size={2} speed={0.2} />
-
           <Suspense fallback={null}>
             <group position={[0, -3.7, 0]}>
-              {/* <Avatar isTalking={avatarTalking} audioLevel={audioLevel} /> */}
-              <Avatar
-  isTalking={avatarTalking}
-  audioLevel={audioLevel}
-  viseme={currentViseme}
-/>
+              <Avatar isTalking={avatarTalking} audioLevel={audioLevel} />
             </group>
           </Suspense>
-
           <ContactShadows position={[0, -1.2, 0]} opacity={0.4} scale={10} blur={2} />
-
           <OrbitControls enablePan={false} enableZoom={false} />
         </Canvas>
       </div>

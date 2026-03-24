@@ -1,8 +1,5 @@
 import express from "express";
-import {
-  PollyClient,
-  SynthesizeSpeechCommand
-} from "@aws-sdk/client-polly";
+import { PollyClient, SynthesizeSpeechCommand } from "@aws-sdk/client-polly";
 import dotenv from "dotenv";
 import cors from "cors";
 
@@ -12,6 +9,18 @@ const app = express();
 app.use(express.json());
 app.use(cors());
 
+// Split text into smaller chunks (sentences/clauses)
+function splitText(text) {
+  return text
+    .replace(/\n/g, " ")
+    .match(/[^.!?]+[.!?]+|[^.!?]+$/g)
+    .flatMap(sentence => {
+      // Split long sentences into clauses (by commas, semicolons, etc.)
+      const clauses = sentence.split(/(?<=[,;:—])/);
+      return clauses.filter(c => c.trim().length > 0);
+    });
+}
+
 const polly = new PollyClient({
   region: process.env.AWS_REGION,
   credentials: {
@@ -20,85 +29,71 @@ const polly = new PollyClient({
   }
 });
 
-// Health check
+// Voice mapping
+const VOICE_MAP = {
+  en: "Matthew",   // English (US)
+  hi: "Kajal"      // Hindi (India)
+};
+
 app.get("/", (req, res) => {
-  res.send("Hello from the backend! 🌐");
+  res.send("Polly TTS Server");
 });
 
-// Main TTS endpoint
-app.post("/speak", async (req, res) => {
+// Streaming endpoint – returns all chunks in one response
+app.post("/speak-stream", async (req, res) => {
   try {
-    let { text } = req.body;
+    let { text, lang } = req.body;
+    if (!text) return res.status(400).json({ error: "Text is required" });
+    if (!lang) lang = "en";
 
-    if (!text) {
-      return res.status(400).json({ error: "Text is required" });
+    const voiceId = VOICE_MAP[lang] || "Kajal";
+    const chunks = splitText(text);
+    const results = [];
+
+    for (const chunk of chunks) {
+      const ssmlText = `<speak>${chunk}</speak>`;
+
+      const audioCommand = new SynthesizeSpeechCommand({
+        Text: ssmlText,
+        TextType: "ssml",
+        OutputFormat: "mp3",
+        VoiceId: voiceId,
+        Engine: "neural"
+      });
+
+      const visemeCommand = new SynthesizeSpeechCommand({
+        Text: ssmlText,
+        TextType: "ssml",
+        OutputFormat: "json",
+        VoiceId: voiceId,
+        Engine: "neural",
+        SpeechMarkTypes: ["viseme"]
+      });
+
+      const [audioData, visemeData] = await Promise.all([
+        polly.send(audioCommand),
+        polly.send(visemeCommand)
+      ]);
+
+      const audioArray = await audioData.AudioStream.transformToByteArray();
+      const audioBase64 = Buffer.from(audioArray).toString("base64");
+
+      let visemes = [];
+      if (visemeData.AudioStream) {
+        const visemeArray = await visemeData.AudioStream.transformToByteArray();
+        const raw = Buffer.from(visemeArray).toString().trim().split("\n");
+        visemes = raw.map(line => JSON.parse(line));
+      }
+
+      results.push({ audio: audioBase64, visemes });
     }
 
-    console.log("📝 Text received:", text);
-
-    const ssmlText = `<speak>${text}</speak>`;
-
-    const audioCommand = new SynthesizeSpeechCommand({
-      Text: ssmlText,
-      TextType: "ssml",
-      OutputFormat: "mp3",
-      VoiceId: "Matthew",
-      Engine: "neural"
-    });
-
-    const visemeCommand = new SynthesizeSpeechCommand({
-      Text: ssmlText,
-      TextType: "ssml",
-      OutputFormat: "json",
-      VoiceId: "Matthew",
-      Engine: "neural",
-      SpeechMarkTypes: ["viseme"]
-    });
-
-    const [audioData, visemeData] = await Promise.all([
-      polly.send(audioCommand),
-      polly.send(visemeCommand)
-    ]);
-
-    if (!audioData.AudioStream) {
-      throw new Error("No AudioStream returned from Polly");
-    }
-
-    const audioArray = await audioData.AudioStream.transformToByteArray();
-    const audioBuffer = Buffer.from(audioArray);
-
-    // ✅ Parse visemes properly
-    let visemes = [];
-
-    if (visemeData.AudioStream) {
-      const visemeArray = await visemeData.AudioStream.transformToByteArray();
-      const visemeBuffer = Buffer.from(visemeArray);
-
-      const raw = visemeBuffer.toString().trim().split("\n");
-
-      visemes = raw
-        .map(line => {
-          try {
-            return JSON.parse(line);
-          } catch {
-            return null;
-          }
-        })
-        .filter(Boolean);
-    }
-
-    res.json({
-      audio: audioBuffer.toString("base64"),
-      visemes
-    });
-
+    res.json({ chunks: results });
   } catch (err) {
-    console.error("🔥 Polly synthesis error:", err);
-    res.status(500).json({
-      error: err.message || "Speech generation failed"
-    });
+    console.error("Polly synthesis error:", err);
+    res.status(500).json({ error: err.message });
   }
 });
 
 const PORT = process.env.PORT || 5001;
-app.listen(PORT, () => console.log(`🚀 Server running on port ${PORT}`));
+app.listen(PORT, () => console.log(`🚀 TTS server on port ${PORT}`));

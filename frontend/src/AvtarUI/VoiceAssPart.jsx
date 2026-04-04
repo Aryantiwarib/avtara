@@ -1,7 +1,367 @@
-import { useRef, useState } from "react";
+// import { useRef, useState } from "react";
+
+// const BACKEND_URL = "http://localhost:8000";
+// const POLLY_URL = "http://localhost:5001";
+
+// export default function VoiceAssistant({
+//   currentChatId,
+//   onNewMessage,
+//   onSpeakingChange,
+//   language = "en",
+//   onRecordingStart,
+//   onUserTranscript,
+// }) {
+//   const [isRecording, setIsRecording] = useState(false);
+//   const [isProcessing, setIsProcessing] = useState(false);
+//   const [isThinking, setIsThinking] = useState(false);
+//   const [audioLevel, setAudioLevel] = useState(0);
+
+//   const audioQueue = useRef([]);
+//   const isPlaying = useRef(false);
+//   const isSpeaking = useRef(false);
+//   const currentAudio = useRef(null);
+//   const abortController = useRef(null);
+
+//   const audioContext = useRef(null);
+//   const source = useRef(null);
+//   const processor = useRef(null);
+//   const filter = useRef(null);
+//   const stream = useRef(null);
+//   const audioBuffer = useRef([]);
+//   const silenceTimer = useRef(null);
+//   const isSending = useRef(false);
+
+//   let animationFrame = null;
+
+//   // Noise gate parameters (sensitive)
+//   const noiseFloor = useRef(0.005);
+//   const speechHold = useRef(false);
+
+//   // 🎤 START RECORDING
+//   async function startRecording() {
+//     if (isRecording) return;
+
+//     // Interrupt: stop TTS and abort any ongoing request
+//     if (isSpeaking.current) {
+//       if (currentAudio.current) {
+//         currentAudio.current.pause();
+//         currentAudio.current = null;
+//       }
+//       audioQueue.current = [];
+//       isPlaying.current = false;
+//       isSpeaking.current = false;
+//       onSpeakingChange?.(false);
+//     }
+
+//     if (abortController.current) {
+//       abortController.current.abort();
+//       abortController.current = null;
+//     }
+
+//     onRecordingStart?.(); // clear any previous temporary user message
+
+//     try {
+//       audioContext.current = new AudioContext({ sampleRate: 16000 });
+//       stream.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+//       source.current = audioContext.current.createMediaStreamSource(stream.current);
+
+//       // High‑pass filter (80 Hz) to remove low‑frequency rumble
+//       filter.current = audioContext.current.createBiquadFilter();
+//       filter.current.type = "highpass";
+//       filter.current.frequency.value = 80;
+
+//       source.current.connect(filter.current);
+
+//       processor.current = audioContext.current.createScriptProcessor(4096, 1, 1);
+//       filter.current.connect(processor.current);
+//       processor.current.connect(audioContext.current.destination);
+
+//       audioBuffer.current = [];
+
+//       processor.current.onaudioprocess = (e) => {
+//         if (isSpeaking.current) return; // skip while assistant is speaking
+
+//         const data = e.inputBuffer.getChannelData(0);
+//         audioBuffer.current.push(...data);
+
+//         // Calculate RMS
+//         let sum = 0;
+//         for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+//         const rms = Math.sqrt(sum / data.length);
+
+//         // Update noise floor during silence (very low threshold)
+//         if (!speechHold.current && rms < 0.02) {
+//           noiseFloor.current = noiseFloor.current * 0.99 + rms * 0.01;
+//         }
+
+//         // Threshold: at least 0.05 or 3x noise floor
+//         const threshold = Math.max(0.05, noiseFloor.current * 3);
+
+//         // Speech detection
+//         if (rms > threshold) {
+//           if (!speechHold.current) {
+//             speechHold.current = true;
+//           }
+//           // Reset silence timer if any
+//           if (silenceTimer.current) {
+//             clearTimeout(silenceTimer.current);
+//             silenceTimer.current = null;
+//           }
+//         } else {
+//           if (speechHold.current) {
+//             speechHold.current = false;
+//             // Start silence timer to send buffer after 100ms of silence
+//             silenceTimer.current = setTimeout(() => sendAudioBuffer(), 100);
+//           }
+//         }
+//       };
+
+//       setIsRecording(true);
+//     } catch (err) {
+//       console.error(err);
+//     }
+//   }
+
+//   // 🛑 STOP RECORDING (force send)
+//   function stopRecording(force = false) {
+//     if (processor.current) processor.current.disconnect();
+//     if (filter.current) filter.current.disconnect();
+//     if (source.current) source.current.disconnect();
+
+//     if (stream.current) {
+//       stream.current.getTracks().forEach(track => track.stop());
+//     }
+
+//     setIsRecording(false);
+
+//     if (force) sendAudioBuffer();
+//   }
+
+//   // 📤 SEND AUDIO → BACKEND
+//   async function sendAudioBuffer() {
+//     if (isSending.current) return;
+
+//     const buffer = audioBuffer.current;
+//     audioBuffer.current = [];
+
+//     if (buffer.length < 8000) return; // too short
+
+//     isSending.current = true;
+//     setIsProcessing(true);
+//     setIsThinking(true);
+
+//     abortController.current = new AbortController();
+
+//     try {
+//       const wavBlob = encodeWAV(buffer);
+
+//       const form = new FormData();
+//       form.append("audio", wavBlob);
+//       form.append("conversation_id", currentChatId);
+//       form.append("lang", language);
+
+//       const res = await fetch(`${BACKEND_URL}/voice-chat`, {
+//         method: "POST",
+//         body: form,
+//         signal: abortController.current.signal,
+//       });
+
+//       const data = await res.json();
+
+//       if (data.error) {
+//         console.error(data.error);
+//         setIsThinking(false);
+//         return;
+//       }
+
+//       // Show final user transcript immediately
+//       onUserTranscript?.(data.user);
+
+//       // Add to chat history and clear temporary bubble
+//       onNewMessage?.({
+//         user: data.user,
+//         assistant: data.assistant,
+//       });
+
+//       setIsThinking(false);
+
+//       // Play assistant speech
+//       speakStreaming(data.assistant, data.language || language);
+//     } catch (err) {
+//       if (err.name !== "AbortError") {
+//         console.error(err);
+//       }
+//       setIsThinking(false);
+//     }
+
+//     isSending.current = false;
+//     setIsProcessing(false);
+//   }
+
+//   // Split text into very small chunks for instant playback
+//   function splitText(text) {
+//     const sentences = text
+//       .replace(/\n/g, " ")
+//       .match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [];
+//     const chunks = [];
+//     for (const sentence of sentences) {
+//       const phrases = sentence.split(/(?<=[,;:—])\s*|\s+(and|but|or)\s+/i);
+//       for (const phrase of phrases) {
+//         const trimmed = phrase.trim();
+//         if (trimmed) chunks.push(trimmed);
+//       }
+//     }
+//     return chunks;
+//   }
+
+//   // 🚀 CALL POLLY STREAM
+//   async function speakStreaming(text, lang) {
+//     try {
+//       const res = await fetch(`${POLLY_URL}/speak-stream`, {
+//         method: "POST",
+//         headers: { "Content-Type": "application/json" },
+//         body: JSON.stringify({ text, lang }),
+//       });
+
+//       const { chunks } = await res.json();
+
+//       chunks.forEach((chunk) => {
+//         audioQueue.current.push(chunk);
+//       });
+
+//       if (!isPlaying.current) playNext();
+//     } catch (err) {
+//       console.error("Streaming TTS error:", err);
+//     }
+//   }
+
+//   // 🔊 PLAY QUEUE
+//   async function playNext() {
+//     if (audioQueue.current.length === 0) {
+//       isPlaying.current = false;
+//       isSpeaking.current = false;
+//       onSpeakingChange?.(false);
+//       return;
+//     }
+
+//     isPlaying.current = true;
+
+//     const { audio, visemes } = audioQueue.current.shift();
+
+//     try {
+//       const bytes = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0));
+//       const blob = new Blob([bytes], { type: "audio/mpeg" });
+//       const audioObj = new Audio(URL.createObjectURL(blob));
+//       currentAudio.current = audioObj;
+
+//       const ctx = new (window.AudioContext || window.webkitAudioContext)();
+//       const src = ctx.createMediaElementSource(audioObj);
+//       const analyser = ctx.createAnalyser();
+//       analyser.fftSize = 256;
+//       const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+//       src.connect(analyser);
+//       analyser.connect(ctx.destination);
+
+//       let smooth = 0;
+//       function updateMouth() {
+//         if (!audioObj.paused && !audioObj.ended) {
+//           analyser.getByteTimeDomainData(dataArray);
+//           let sum = 0;
+//           for (let i = 0; i < dataArray.length; i++) {
+//             const v = (dataArray[i] - 128) / 128;
+//             sum += v * v;
+//           }
+//           const rms = Math.sqrt(sum / dataArray.length);
+//           smooth = smooth * 0.6 + rms * 0.4;
+//           let value = smooth * 3;
+//           if (value < 0.03) value = 0;
+//           setAudioLevel(Math.min(1, value));
+//           animationFrame = requestAnimationFrame(updateMouth);
+//         } else {
+//           setAudioLevel(0);
+//           cancelAnimationFrame(animationFrame);
+//         }
+//       }
+
+//       audioObj.onplay = () => {
+//         isSpeaking.current = true;
+//         onSpeakingChange?.(true);
+//         updateMouth();
+//       };
+
+//       audioObj.onended = () => {
+//         ctx.close().catch(console.error);
+//         playNext();
+//       };
+
+//       await audioObj.play();
+//     } catch (err) {
+//       console.error(err);
+//       playNext();
+//     }
+//   }
+
+//   // Helper to encode PCM to WAV
+//   function encodeWAV(samples) {
+//     const buffer = new ArrayBuffer(44 + samples.length * 2);
+//     const view = new DataView(buffer);
+
+//     function writeString(view, offset, str) {
+//       for (let i = 0; i < str.length; i++) {
+//         view.setUint8(offset + i, str.charCodeAt(i));
+//       }
+//     }
+
+//     writeString(view, 0, "RIFF");
+//     view.setUint32(4, 36 + samples.length * 2, true);
+//     writeString(view, 8, "WAVE");
+//     writeString(view, 12, "fmt ");
+//     view.setUint32(16, 16, true);
+//     view.setUint16(20, 1, true);
+//     view.setUint16(22, 1, true);
+//     view.setUint32(24, 16000, true);
+//     view.setUint32(28, 32000, true);
+//     view.setUint16(32, 2, true);
+//     view.setUint16(34, 16, true);
+//     writeString(view, 36, "data");
+//     view.setUint32(40, samples.length * 2, true);
+
+//     let offset = 44;
+//     for (let s of samples) {
+//       const val = Math.max(-1, Math.min(1, s));
+//       view.setInt16(offset, val * 0x7fff, true);
+//       offset += 2;
+//     }
+
+//     return new Blob([view], { type: "audio/wav" });
+//   }
+
+//   return {
+//     isRecording,
+//     isProcessing,
+//     isThinking,
+//     startRecording,
+//     stopRecording,
+//     audioLevel,
+//   };
+// }
+
+
+
+
+
+
+
+
+
+
+
+
+import { useRef, useState, useEffect } from "react";
 
 const BACKEND_URL = "http://localhost:8000";
-const POLLY_URL = "http://localhost:5001";
 
 export default function VoiceAssistant({
   currentChatId,
@@ -16,146 +376,162 @@ export default function VoiceAssistant({
   const [isThinking, setIsThinking] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
 
-  const audioQueue = useRef([]);
-  const isPlaying = useRef(false);
-  const isSpeaking = useRef(false);
-  const currentAudio = useRef(null);
-  const abortController = useRef(null);
+  // Audio resources
+  const audioContextRef = useRef(null);
+  const mediaStreamRef = useRef(null);
+  const sourceRef = useRef(null);
+  const filterRef = useRef(null);
+  const processorRef = useRef(null);
+  const audioBufferRef = useRef([]);
+  const silenceTimerRef = useRef(null);
+  const isSendingRef = useRef(false);
+  const abortControllerRef = useRef(null);
 
-  const audioContext = useRef(null);
-  const source = useRef(null);
-  const processor = useRef(null);
-  const filter = useRef(null);
-  const stream = useRef(null);
-  const audioBuffer = useRef([]);
-  const silenceTimer = useRef(null);
-  const isSending = useRef(false);
+  const isSpeakingRef = useRef(false);
+  const animationFrameRef = useRef(null);
+  const autoRestartTimeoutRef = useRef(null);
 
-  let animationFrame = null;
+  const noiseFloorRef = useRef(0.005);
+  const speechHoldRef = useRef(false);
 
-  // Noise gate parameters (sensitive)
-  const noiseFloor = useRef(0.005);
-  const speechHold = useRef(false);
+  // --- Initialize once ---
+  useEffect(() => {
+    const init = async () => {
+      try {
+        audioContextRef.current = new AudioContext({ sampleRate: 16000 });
+        mediaStreamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+        sourceRef.current = audioContextRef.current.createMediaStreamSource(mediaStreamRef.current);
 
-  // 🎤 START RECORDING
+        filterRef.current = audioContextRef.current.createBiquadFilter();
+        filterRef.current.type = "highpass";
+        filterRef.current.frequency.value = 80;
+        sourceRef.current.connect(filterRef.current);
+
+        processorRef.current = audioContextRef.current.createScriptProcessor(4096, 1, 1);
+        filterRef.current.connect(processorRef.current);
+        processorRef.current.connect(audioContextRef.current.destination);
+
+        // Start with processor disconnected
+        processorRef.current.disconnect();
+        filterRef.current.disconnect(processorRef.current);
+
+        // Start listening immediately (auto‑start)
+        startRecording();
+      } catch (err) {
+        console.error("Audio init error:", err);
+      }
+    };
+    init();
+
+    return () => {
+      if (processorRef.current) processorRef.current.disconnect();
+      if (filterRef.current) filterRef.current.disconnect();
+      if (sourceRef.current) sourceRef.current.disconnect();
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach(track => track.stop());
+      }
+      if (audioContextRef.current) audioContextRef.current.close();
+      if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
+      if (autoRestartTimeoutRef.current) clearTimeout(autoRestartTimeoutRef.current);
+    };
+  }, []);
+
+  // --- Recording logic ---
   async function startRecording() {
     if (isRecording) return;
 
-    // Interrupt: stop TTS and abort any ongoing request
-    if (isSpeaking.current) {
-      if (currentAudio.current) {
-        currentAudio.current.pause();
-        currentAudio.current = null;
-      }
-      audioQueue.current = [];
-      isPlaying.current = false;
-      isSpeaking.current = false;
+    // Interrupt any ongoing speech
+    if (isSpeakingRef.current) {
+      window.speechSynthesis.cancel();
+      isSpeakingRef.current = false;
       onSpeakingChange?.(false);
+      setAudioLevel(0);
+      if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
     }
 
-    if (abortController.current) {
-      abortController.current.abort();
-      abortController.current = null;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
 
-    onRecordingStart?.(); // clear any previous temporary user message
+    onRecordingStart?.();
 
-    try {
-      audioContext.current = new AudioContext({ sampleRate: 16000 });
-      stream.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+    // Resume AudioContext
+    if (audioContextRef.current.state === "suspended") {
+      await audioContextRef.current.resume();
+    }
 
-      source.current = audioContext.current.createMediaStreamSource(stream.current);
+    // Connect processor
+    filterRef.current.connect(processorRef.current);
+    processorRef.current.connect(audioContextRef.current.destination);
 
-      // High‑pass filter (80 Hz) to remove low‑frequency rumble
-      filter.current = audioContext.current.createBiquadFilter();
-      filter.current.type = "highpass";
-      filter.current.frequency.value = 80;
+    audioBufferRef.current = [];
+    speechHoldRef.current = false;
 
-      source.current.connect(filter.current);
+    processorRef.current.onaudioprocess = (e) => {
+      if (isSpeakingRef.current) return;
 
-      processor.current = audioContext.current.createScriptProcessor(4096, 1, 1);
-      filter.current.connect(processor.current);
-      processor.current.connect(audioContext.current.destination);
+      const data = e.inputBuffer.getChannelData(0);
+      audioBufferRef.current.push(...data);
 
-      audioBuffer.current = [];
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+      const rms = Math.sqrt(sum / data.length);
 
-      processor.current.onaudioprocess = (e) => {
-        if (isSpeaking.current) return; // skip while assistant is speaking
+      if (!speechHoldRef.current && rms < 0.02) {
+        noiseFloorRef.current = noiseFloorRef.current * 0.99 + rms * 0.01;
+      }
 
-        const data = e.inputBuffer.getChannelData(0);
-        audioBuffer.current.push(...data);
+      const threshold = Math.max(0.05, noiseFloorRef.current * 3);
 
-        // Calculate RMS
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
-        const rms = Math.sqrt(sum / data.length);
-
-        // Update noise floor during silence (very low threshold)
-        if (!speechHold.current && rms < 0.02) {
-          noiseFloor.current = noiseFloor.current * 0.99 + rms * 0.01;
+      if (rms > threshold) {
+        if (!speechHoldRef.current) speechHoldRef.current = true;
+        if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      } else {
+        if (speechHoldRef.current) {
+          speechHoldRef.current = false;
+          silenceTimerRef.current = setTimeout(() => sendAudioBuffer(), 1500);
         }
+      }
+    };
 
-        // Threshold: at least 0.05 or 3x noise floor
-        const threshold = Math.max(0.05, noiseFloor.current * 3);
-
-        // Speech detection
-        if (rms > threshold) {
-          if (!speechHold.current) {
-            speechHold.current = true;
-          }
-          // Reset silence timer if any
-          if (silenceTimer.current) {
-            clearTimeout(silenceTimer.current);
-            silenceTimer.current = null;
-          }
-        } else {
-          if (speechHold.current) {
-            speechHold.current = false;
-            // Start silence timer to send buffer after 100ms of silence
-            silenceTimer.current = setTimeout(() => sendAudioBuffer(), 100);
-          }
-        }
-      };
-
-      setIsRecording(true);
-    } catch (err) {
-      console.error(err);
-    }
+    setIsRecording(true);
   }
 
-  // 🛑 STOP RECORDING (force send)
   function stopRecording(force = false) {
-    if (processor.current) processor.current.disconnect();
-    if (filter.current) filter.current.disconnect();
-    if (source.current) source.current.disconnect();
-
-    if (stream.current) {
-      stream.current.getTracks().forEach(track => track.stop());
-    }
-
+    if (!isRecording) return;
+    filterRef.current.disconnect(processorRef.current);
+    processorRef.current.disconnect(audioContextRef.current.destination);
     setIsRecording(false);
-
     if (force) sendAudioBuffer();
   }
 
-  // 📤 SEND AUDIO → BACKEND
+  // --- Send audio to backend ---
   async function sendAudioBuffer() {
-    if (isSending.current) return;
+    if (isSendingRef.current) return;
 
-    const buffer = audioBuffer.current;
-    audioBuffer.current = [];
+    const buffer = audioBufferRef.current;
+    audioBufferRef.current = [];
 
-    if (buffer.length < 8000) return; // too short
+    if (buffer.length < 8000) {
+      // Too short – restart listening
+      if (!isSpeakingRef.current && !autoRestartTimeoutRef.current) {
+        autoRestartTimeoutRef.current = setTimeout(() => {
+          autoRestartTimeoutRef.current = null;
+          startRecording();
+        }, 200);
+      }
+      return;
+    }
 
-    isSending.current = true;
+    isSendingRef.current = true;
     setIsProcessing(true);
     setIsThinking(true);
 
-    abortController.current = new AbortController();
+    abortControllerRef.current = new AbortController();
 
     try {
       const wavBlob = encodeWAV(buffer);
-
       const form = new FormData();
       form.append("audio", wavBlob);
       form.append("conversation_id", currentChatId);
@@ -164,156 +540,93 @@ export default function VoiceAssistant({
       const res = await fetch(`${BACKEND_URL}/voice-chat`, {
         method: "POST",
         body: form,
-        signal: abortController.current.signal,
+        signal: abortControllerRef.current.signal,
       });
 
       const data = await res.json();
+      if (data.error) throw new Error(data.error);
 
-      if (data.error) {
-        console.error(data.error);
-        setIsThinking(false);
-        return;
-      }
-
-      // Show final user transcript immediately
       onUserTranscript?.(data.user);
-
-      // Add to chat history and clear temporary bubble
-      onNewMessage?.({
-        user: data.user,
-        assistant: data.assistant,
-      });
-
+      onNewMessage?.({ user: data.user, assistant: data.assistant });
       setIsThinking(false);
 
-      // Play assistant speech
-      speakStreaming(data.assistant, data.language || language);
+      // Speak and then automatically restart listening after cooldown
+      speakText(data.assistant, data.language || language);
     } catch (err) {
-      if (err.name !== "AbortError") {
-        console.error(err);
-      }
+      if (err.name !== "AbortError") console.error(err);
       setIsThinking(false);
+      // Restart listening on error
+      if (!isSpeakingRef.current && !autoRestartTimeoutRef.current) {
+        autoRestartTimeoutRef.current = setTimeout(() => {
+          autoRestartTimeoutRef.current = null;
+          startRecording();
+        }, 200);
+      }
     }
 
-    isSending.current = false;
+    isSendingRef.current = false;
     setIsProcessing(false);
   }
 
-  // Split text into very small chunks for instant playback
-  function splitText(text) {
-    const sentences = text
-      .replace(/\n/g, " ")
-      .match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [];
-    const chunks = [];
-    for (const sentence of sentences) {
-      const phrases = sentence.split(/(?<=[,;:—])\s*|\s+(and|but|or)\s+/i);
-      for (const phrase of phrases) {
-        const trimmed = phrase.trim();
-        if (trimmed) chunks.push(trimmed);
-      }
-    }
-    return chunks;
-  }
+  // --- Browser speech synthesis ---
+  function speakText(text, lang) {
+    if (!text) return;
+    if (window.speechSynthesis.speaking) window.speechSynthesis.cancel();
 
-  // 🚀 CALL POLLY STREAM
-  async function speakStreaming(text, lang) {
-    try {
-      const res = await fetch(`${POLLY_URL}/speak-stream`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, lang }),
-      });
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = lang === "hi" ? "hi-IN" : "en-US";
+    utterance.rate = 1.0;
+    utterance.pitch = 1.0;
 
-      const { chunks } = await res.json();
-
-      chunks.forEach((chunk) => {
-        audioQueue.current.push(chunk);
-      });
-
-      if (!isPlaying.current) playNext();
-    } catch (err) {
-      console.error("Streaming TTS error:", err);
-    }
-  }
-
-  // 🔊 PLAY QUEUE
-  async function playNext() {
-    if (audioQueue.current.length === 0) {
-      isPlaying.current = false;
-      isSpeaking.current = false;
+    utterance.onstart = () => {
+      isSpeakingRef.current = true;
+      onSpeakingChange?.(true);
+      startMouthAnimation();
+    };
+    utterance.onend = () => {
+      isSpeakingRef.current = false;
       onSpeakingChange?.(false);
-      return;
-    }
+      setAudioLevel(0);
+      if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
 
-    isPlaying.current = true;
+      // Auto‑restart listening after 300ms cooldown (to avoid echo)
+      autoRestartTimeoutRef.current = setTimeout(() => {
+        autoRestartTimeoutRef.current = null;
+        startRecording();
+      }, 300);
+    };
+    utterance.onerror = () => {
+      isSpeakingRef.current = false;
+      onSpeakingChange?.(false);
+      setAudioLevel(0);
+      autoRestartTimeoutRef.current = setTimeout(() => {
+        autoRestartTimeoutRef.current = null;
+        startRecording();
+      }, 300);
+    };
 
-    const { audio, visemes } = audioQueue.current.shift();
-
-    try {
-      const bytes = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0));
-      const blob = new Blob([bytes], { type: "audio/mpeg" });
-      const audioObj = new Audio(URL.createObjectURL(blob));
-      currentAudio.current = audioObj;
-
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const src = ctx.createMediaElementSource(audioObj);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      const dataArray = new Uint8Array(analyser.frequencyBinCount);
-
-      src.connect(analyser);
-      analyser.connect(ctx.destination);
-
-      let smooth = 0;
-      function updateMouth() {
-        if (!audioObj.paused && !audioObj.ended) {
-          analyser.getByteTimeDomainData(dataArray);
-          let sum = 0;
-          for (let i = 0; i < dataArray.length; i++) {
-            const v = (dataArray[i] - 128) / 128;
-            sum += v * v;
-          }
-          const rms = Math.sqrt(sum / dataArray.length);
-          smooth = smooth * 0.6 + rms * 0.4;
-          let value = smooth * 3;
-          if (value < 0.03) value = 0;
-          setAudioLevel(Math.min(1, value));
-          animationFrame = requestAnimationFrame(updateMouth);
-        } else {
-          setAudioLevel(0);
-          cancelAnimationFrame(animationFrame);
-        }
-      }
-
-      audioObj.onplay = () => {
-        isSpeaking.current = true;
-        onSpeakingChange?.(true);
-        updateMouth();
-      };
-
-      audioObj.onended = () => {
-        ctx.close().catch(console.error);
-        playNext();
-      };
-
-      await audioObj.play();
-    } catch (err) {
-      console.error(err);
-      playNext();
-    }
+    window.speechSynthesis.speak(utterance);
   }
 
-  // Helper to encode PCM to WAV
+  function startMouthAnimation() {
+    let start = performance.now();
+    function animate() {
+      if (!isSpeakingRef.current) return;
+      const t = (performance.now() - start) / 1000;
+      const level = (Math.sin(t * 20) + 1) / 2;
+      setAudioLevel(level);
+      animationFrameRef.current = requestAnimationFrame(animate);
+    }
+    animate();
+  }
+
+  // --- WAV encoding ---
   function encodeWAV(samples) {
     const buffer = new ArrayBuffer(44 + samples.length * 2);
     const view = new DataView(buffer);
-
-    function writeString(view, offset, str) {
-      for (let i = 0; i < str.length; i++) {
-        view.setUint8(offset + i, str.charCodeAt(i));
-      }
-    }
-
+    const writeString = (view, offset, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+    };
     writeString(view, 0, "RIFF");
     view.setUint32(4, 36 + samples.length * 2, true);
     writeString(view, 8, "WAVE");
@@ -327,14 +640,338 @@ export default function VoiceAssistant({
     view.setUint16(34, 16, true);
     writeString(view, 36, "data");
     view.setUint32(40, samples.length * 2, true);
-
     let offset = 44;
     for (let s of samples) {
       const val = Math.max(-1, Math.min(1, s));
       view.setInt16(offset, val * 0x7fff, true);
       offset += 2;
     }
+    return new Blob([view], { type: "audio/wav" });
+  }
 
+  // --- Public API ---
+  return {
+    isRecording,
+    isProcessing,
+    isThinking,
+    startRecording,
+    stopRecording,
+    audioLevel,
+  };
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// ////
+
+/*
+import { useRef, useState, useEffect } from "react";
+
+const BACKEND_URL = "http://localhost:8000";
+
+export default function VoiceAssistant({
+  currentChatId,
+  onNewMessage,
+  onSpeakingChange,
+  language = "en",
+  onRecordingStart,
+  onUserTranscript,
+}) {
+  const [isRecording, setIsRecording] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [isThinking, setIsThinking] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
+
+  const audioContextRef = useRef(null);
+  const mediaStreamRef = useRef(null);
+  const sourceRef = useRef(null);
+  const filterRef = useRef(null);
+  const processorRef = useRef(null);
+  const audioBufferRef = useRef([]);
+  const silenceTimerRef = useRef(null);
+  const isSendingRef = useRef(false);
+  const abortControllerRef = useRef(null);
+
+  const isSpeakingRef = useRef(false);
+  const animationFrameRef = useRef(null);
+  const autoRestartTimeoutRef = useRef(null);
+
+  // More sensitive noise gate
+  const noiseFloorRef = useRef(0.005);
+  const speechHoldRef = useRef(false);
+  let speechStartTime = 0;
+
+  useEffect(() => {
+    const init = async () => {
+      try {
+        audioContextRef.current = new AudioContext({ sampleRate: 16000 });
+        mediaStreamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+        sourceRef.current = audioContextRef.current.createMediaStreamSource(mediaStreamRef.current);
+
+        filterRef.current = audioContextRef.current.createBiquadFilter();
+        filterRef.current.type = "highpass";
+        filterRef.current.frequency.value = 80;
+        sourceRef.current.connect(filterRef.current);
+
+        processorRef.current = audioContextRef.current.createScriptProcessor(4096, 1, 1);
+        filterRef.current.connect(processorRef.current);
+        processorRef.current.connect(audioContextRef.current.destination);
+
+        processorRef.current.disconnect();
+        filterRef.current.disconnect(processorRef.current);
+
+        startRecording();
+      } catch (err) {
+        console.error("Audio init error:", err);
+      }
+    };
+    init();
+
+    return () => {
+      if (processorRef.current) processorRef.current.disconnect();
+      if (filterRef.current) filterRef.current.disconnect();
+      if (sourceRef.current) sourceRef.current.disconnect();
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach(track => track.stop());
+      }
+      if (audioContextRef.current) audioContextRef.current.close();
+      if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
+      if (autoRestartTimeoutRef.current) clearTimeout(autoRestartTimeoutRef.current);
+    };
+  }, []);
+
+  async function startRecording() {
+    if (isRecording) return;
+
+    if (isSpeakingRef.current) {
+      window.speechSynthesis.cancel();
+      isSpeakingRef.current = false;
+      onSpeakingChange?.(false);
+      setAudioLevel(0);
+      if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
+    }
+
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+
+    onRecordingStart?.();
+
+    if (audioContextRef.current.state === "suspended") {
+      await audioContextRef.current.resume();
+    }
+
+    filterRef.current.connect(processorRef.current);
+    processorRef.current.connect(audioContextRef.current.destination);
+
+    audioBufferRef.current = [];
+    speechHoldRef.current = false;
+
+    processorRef.current.onaudioprocess = (e) => {
+      if (isSpeakingRef.current) return;
+
+      const data = e.inputBuffer.getChannelData(0);
+      audioBufferRef.current.push(...data);
+
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+      const rms = Math.sqrt(sum / data.length);
+
+      // Update noise floor during silence (low threshold)
+      if (!speechHoldRef.current && rms < 0.015) {
+        noiseFloorRef.current = noiseFloorRef.current * 0.98 + rms * 0.02;
+      }
+
+      // Threshold: at least 0.03 or 3x noise floor (more sensitive)
+      const threshold = Math.max(0.03, noiseFloorRef.current * 3);
+
+      if (rms > threshold) {
+        if (!speechHoldRef.current) {
+          speechHoldRef.current = true;
+          speechStartTime = Date.now();
+        }
+        if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      } else {
+        if (speechHoldRef.current) {
+          const speechDuration = Date.now() - speechStartTime;
+          if (speechDuration > 200) { // minimum 200ms of speech
+            speechHoldRef.current = false;
+            // Wait 500ms of silence before sending
+            silenceTimerRef.current = setTimeout(() => sendAudioBuffer(), 500);
+          } else {
+            // Too short – ignore (noise)
+            audioBufferRef.current = [];
+            speechHoldRef.current = false;
+          }
+        }
+      }
+    };
+
+    setIsRecording(true);
+  }
+
+  function stopRecording(force = false) {
+    if (!isRecording) return;
+    filterRef.current.disconnect(processorRef.current);
+    processorRef.current.disconnect(audioContextRef.current.destination);
+    setIsRecording(false);
+    if (force) sendAudioBuffer();
+  }
+
+  async function sendAudioBuffer() {
+    if (isSendingRef.current) return;
+
+    const buffer = audioBufferRef.current;
+    audioBufferRef.current = [];
+
+    if (buffer.length < 8000) {
+      if (!isSpeakingRef.current && !autoRestartTimeoutRef.current) {
+        autoRestartTimeoutRef.current = setTimeout(() => {
+          autoRestartTimeoutRef.current = null;
+          startRecording();
+        }, 200);
+      }
+      return;
+    }
+
+    isSendingRef.current = true;
+    setIsProcessing(true);
+    setIsThinking(true);
+
+    abortControllerRef.current = new AbortController();
+
+    try {
+      const wavBlob = encodeWAV(buffer);
+      const form = new FormData();
+      form.append("audio", wavBlob);
+      form.append("conversation_id", currentChatId);
+      form.append("lang", language);
+
+      const res = await fetch(`${BACKEND_URL}/voice-chat`, {
+        method: "POST",
+        body: form,
+        signal: abortControllerRef.current.signal,
+      });
+
+      const data = await res.json();
+      if (data.error) throw new Error(data.error);
+
+      onUserTranscript?.(data.user);
+      onNewMessage?.({ user: data.user, assistant: data.assistant });
+      setIsThinking(false);
+
+      speakText(data.assistant, data.language || language);
+    } catch (err) {
+      if (err.name !== "AbortError") console.error(err);
+      setIsThinking(false);
+      if (!isSpeakingRef.current && !autoRestartTimeoutRef.current) {
+        autoRestartTimeoutRef.current = setTimeout(() => {
+          autoRestartTimeoutRef.current = null;
+          startRecording();
+        }, 200);
+      }
+    }
+
+    isSendingRef.current = false;
+    setIsProcessing(false);
+  }
+
+  function speakText(text, lang) {
+    if (!text) return;
+    if (window.speechSynthesis.speaking) window.speechSynthesis.cancel();
+
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = lang === "hi" ? "hi-IN" : "en-US";
+    utterance.rate = 1.0;
+    utterance.pitch = 1.0;
+
+    utterance.onstart = () => {
+      isSpeakingRef.current = true;
+      onSpeakingChange?.(true);
+      startMouthAnimation();
+    };
+    utterance.onend = () => {
+      isSpeakingRef.current = false;
+      onSpeakingChange?.(false);
+      setAudioLevel(0);
+      if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
+      autoRestartTimeoutRef.current = setTimeout(() => {
+        autoRestartTimeoutRef.current = null;
+        startRecording();
+      }, 300);
+    };
+    utterance.onerror = () => {
+      isSpeakingRef.current = false;
+      onSpeakingChange?.(false);
+      setAudioLevel(0);
+      autoRestartTimeoutRef.current = setTimeout(() => {
+        autoRestartTimeoutRef.current = null;
+        startRecording();
+      }, 300);
+    };
+
+    window.speechSynthesis.speak(utterance);
+  }
+
+  function startMouthAnimation() {
+    let start = performance.now();
+    function animate() {
+      if (!isSpeakingRef.current) return;
+      const t = (performance.now() - start) / 1000;
+      const level = (Math.sin(t * 20) + 1) / 2;
+      setAudioLevel(level);
+      animationFrameRef.current = requestAnimationFrame(animate);
+    }
+    animate();
+  }
+
+  function encodeWAV(samples) {
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buffer);
+    const writeString = (view, offset, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+    };
+    writeString(view, 0, "RIFF");
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeString(view, 8, "WAVE");
+    writeString(view, 12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, 16000, true);
+    view.setUint32(28, 32000, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeString(view, 36, "data");
+    view.setUint32(40, samples.length * 2, true);
+    let offset = 44;
+    for (let s of samples) {
+      const val = Math.max(-1, Math.min(1, s));
+      view.setInt16(offset, val * 0x7fff, true);
+      offset += 2;
+    }
     return new Blob([view], { type: "audio/wav" });
   }
 
@@ -347,3 +984,4 @@ export default function VoiceAssistant({
     audioLevel,
   };
 }
+*/

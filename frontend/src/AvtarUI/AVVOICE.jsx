@@ -388,6 +388,7 @@
 
 
 import { useRef, useState, useEffect, Suspense } from "react";
+import ReactMarkdown from 'react-markdown';
 import { v4 as uuidv4 } from "uuid";
 import { Canvas, useThree } from "@react-three/fiber";
 import {
@@ -646,7 +647,7 @@ export default function AppWithAvatar() {
                     : "bg-white/20"
                 }`}
               >
-                {m.text}
+                <ReactMarkdown>{m.text}</ReactMarkdown>
               </div>
             </div>
           ))}

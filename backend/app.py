@@ -25,7 +25,8 @@ from backend.routes.chat import chat_bp
 app.register_blueprint(voice_bp)
 app.register_blueprint(chat_bp)
 
-
+from backend.services.vscode_automation import set_project_root
+set_project_root("D:/testingAVA")
 
 
 

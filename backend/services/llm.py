@@ -41,8 +41,6 @@
 
 
 
-
-
 import requests
 import time
 import json
@@ -64,7 +62,7 @@ from backend.services.system_control import (
 )
 
 URL = "https://api.groq.com/openai/v1/chat/completions"
-MODEL = "llama-3.1-8b-instant"
+MODEL = "openai/gpt-oss-20b"   # fast model
 MAX_MESSAGES = 100
 
 # ---------- Fast keyword command detection ----------
@@ -120,40 +118,85 @@ def detect_command_by_keyword(text):
     if "toggle bluetooth" in lower or "switch bluetooth" in lower:
         return ("bluetooth", "toggle", None)
 
+    # VS Code Automation commands
+    if "create folder" in lower or "make folder" in lower or "नया फोल्डर बनाओ" in lower:
+        match = re.search(r'(?:create|make) folder (?:"|\')?(.+?)(?:"|\')?$', lower)
+        if match:
+            folder_name = match.group(1).strip()
+            return ("vscode", "create_folder", folder_name)
+        return None
+
+    if "create file" in lower or "make file" in lower or "फाइल बनाओ" in lower:
+        match = re.search(r'(?:create|make) file (?:"|\')?(.+?)(?:"|\')?$', lower)
+        if match:
+            filename = match.group(1).strip()
+            return ("vscode", "create_file", filename)
+        return None
+
+    if "write to file" in lower or "write in file" in lower or "फाइल में लिखो" in lower:
+        content = text[len("write to file"):].strip() if "write to file" in lower else text[len("write in file"):].strip()
+        if content:
+            return ("vscode", "write", content)
+        return None
+
+    if "open folder" in lower or "open in vscode" in lower or "फोल्डर खोलो" in lower:
+        return ("vscode", "open_folder", None)
+
+    if "open file" in lower or "open file in vscode" in lower or "फाइल खोलो" in lower:
+        return ("vscode", "open_file", None)
+
+    if "set project root" in lower or "set base folder" in lower:
+        match = re.search(r'(?:set project root|set base folder) (?:"|\')?(.+?)(?:"|\')?$', lower)
+        if match:
+            root_path = match.group(1).strip()
+            return ("vscode", "set_root", root_path)
+        return None
+    
+
+
+
+        # Folder navigation
+    if "go into" in lower or "enter folder" in lower or "inside" in lower:
+        # extract folder name after the command
+        match = re.search(r'(?:go into|enter folder|inside) (?:"|\')?(.+?)(?:"|\')?$', lower)
+        if match:
+            folder = match.group(1).strip()
+            return ("vscode", "go_into", folder)
+        return None
+
+    if "go back" in lower or "back" in lower or "parent folder" in lower:
+        return ("vscode", "go_back", None)
+
+    if "switch to folder" in lower or "switch folder" in lower or "change folder" in lower:
+        match = re.search(r'(?:switch to folder|switch folder|change folder) (?:"|\')?(.+?)(?:"|\')?$', lower)
+        if match:
+            folder = match.group(1).strip()
+            return ("vscode", "switch_to", folder)
+        return None
+
+    if "current folder" in lower or "where am i" in lower:
+        return ("vscode", "current_path", None)
+
+
+
+    # Write code command
+    if "write code" in lower or "generate code" in lower or "write a python script" in lower or "create a script" in lower:
+        cmd_phrases = ["write code", "generate code", "write a python script", "create a script"]
+        description = text
+        for phrase in cmd_phrases:
+            if phrase in lower:
+                description = text[len(phrase):].strip()
+                break
+        if description:
+            filename_match = re.search(r'(?:to|in) (\S+\.\w+)', description)
+            filename = None
+            if filename_match:
+                filename = filename_match.group(1)
+                description = description.replace(filename_match.group(0), "").strip()
+            return ("code", "write", (description, filename))
+        return None
+
     return None
-
-# ---------- LLM command parser (fallback) ----------
-def parse_command_with_llm(user_text):
-    prompt = f"""You are a command parser. Determine if the user's message is a command to control the system (volume, brightness, Wi-Fi, Bluetooth). If yes, output a JSON object with the intent and parameters. If not, output null.
-
-Commands:
-- volume: increase, decrease, set to percent, mute, unmute
-- brightness: increase, decrease, set to percent, set to full/half/zero
-- wifi: turn on, turn off, toggle, open settings
-- bluetooth: turn on, turn off, toggle, open settings
-
-Output format:
-{{"intent": "volume", "action": "increase"}}  # or "decrease", "set"
-{{"intent": "volume", "action": "set", "value": 50}}
-{{"intent": "volume", "action": "mute"}}
-{{"intent": "brightness", "action": "increase"}}
-{{"intent": "brightness", "action": "set", "value": 75}}
-{{"intent": "wifi", "action": "on"}}  # or "off", "toggle", "settings"
-{{"intent": "bluetooth", "action": "on"}}  # or "off", "toggle", "open_settings"}}
-
-User: {user_text}
-Response:"""
-    try:
-        resp = call_llm([{"role": "user", "content": prompt}], max_tokens=100, temperature=0)
-        start = resp.find('{')
-        end = resp.rfind('}') + 1
-        if start != -1 and end != -1:
-            json_str = resp[start:end]
-            return json.loads(json_str)
-        return None
-    except Exception as e:
-        print("Command parsing error:", e)
-        return None
 
 def call_llm(messages, max_tokens=500, temperature=0.7):
     headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
@@ -205,6 +248,41 @@ def execute_command(intent, action, value=None):
             return toggle_bluetooth()
         elif action == "open_settings":
             return open_bluetooth_settings()
+    elif intent == "vscode":
+        from backend.services.vscode_automation import (
+            create_folder, create_file, write_to_file,
+            open_current_folder_in_vscode, open_current_file_in_vscode,
+            set_project_root
+        )
+        if action == "create_folder":
+            return create_folder(value)
+        elif action == "create_file":
+            return create_file(value)
+        elif action == "write":
+            return write_to_file(value, append=True)
+        elif action == "open_folder":
+            return open_current_folder_in_vscode()
+        elif action == "open_file":
+            return open_current_file_in_vscode()
+        elif action == "set_root":
+            return set_project_root(value)
+        elif action == "go_into":
+            from backend.services.vscode_automation import go_into_folder
+            return go_into_folder(value)
+        elif action == "go_back":
+            from backend.services.vscode_automation import go_back
+            return go_back()
+        elif action == "switch_to":
+            from backend.services.vscode_automation import switch_to_folder
+            return switch_to_folder(value)
+        elif action == "current_path":
+            from backend.services.vscode_automation import get_current_path
+            return get_current_path()
+    elif intent == "code":
+        if action == "write":
+            description, filename = value
+            from backend.services.vscode_automation import write_code_from_description
+            return write_code_from_description(description, filename)
     return None
 
 def is_summary_request(text):
@@ -215,7 +293,7 @@ def is_summary_request(text):
 def ask_groq(conversation_id, user_text, detected_lang=None):
     t0 = time.time()
 
-    # 1. Fast keyword detection (priority)
+    # Fast keyword command detection
     command = detect_command_by_keyword(user_text)
     if command:
         intent, action, value = command
@@ -226,20 +304,7 @@ def ask_groq(conversation_id, user_text, detected_lang=None):
             save_message(conversation_id, "assistant", reply)
             return reply
 
-    # 2. If no keyword match, try LLM parsing (optional)
-    cmd_json = parse_command_with_llm(user_text)
-    if cmd_json:
-        intent = cmd_json.get("intent")
-        action = cmd_json.get("action")
-        value = cmd_json.get("value")
-        reply = execute_command(intent, action, value)
-        if reply:
-            reply = localize_response(reply, detected_lang or "en")
-            save_message(conversation_id, "user", user_text)
-            save_message(conversation_id, "assistant", reply)
-            return reply
-
-    # 3. Summary request (still keyword‑based)
+    # Summary request
     if is_summary_request(user_text):
         full_chat = get_full_conversation(conversation_id)
         messages = [{"role": "system", "content": "Summarize this conversation clearly and briefly."}, *full_chat]
@@ -248,7 +313,7 @@ def ask_groq(conversation_id, user_text, detected_lang=None):
         save_message(conversation_id, "assistant", summary)
         return summary
 
-    # 4. Normal conversation
+    # Normal conversation
     count = chat_collection.count_documents({"conversation_id": conversation_id})
     if count > MAX_MESSAGES:
         return "This conversation has reached its limit. Please start a new chat."

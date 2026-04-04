@@ -165,13 +165,11 @@
 
 
 # /////////////////////////// 
-
 from flask import Blueprint, request, jsonify
 import io
 import time
 import numpy as np
 import soundfile as sf
-from scipy import signal
 from faster_whisper import WhisperModel
 from backend.services.llm import ask_groq
 from backend.config import GROQ_API_KEY, USE_GROQ_STT
@@ -191,26 +189,15 @@ def voice_chat():
     try:
         audio_file = request.files.get("audio")
         conversation_id = request.form.get("conversation_id")
-        user_lang = request.form.get("lang")  # optional, from frontend
+        user_lang = request.form.get("lang")  # language selected by user (from frontend)
 
         if not audio_file:
             return jsonify({"error": "No audio received"}), 400
 
-        # Read audio into memory
         audio_bytes = audio_file.read()
-        t1 = time.time()
-        print(f"File read: {t1 - total_start:.2f}s")
-
         audio, sr = sf.read(io.BytesIO(audio_bytes))
-        t2 = time.time()
-        print(f"Decode: {t2 - t1:.2f}s")
-
         if audio.ndim > 1:
             audio = audio[:, 0]
-
-        # Optional filter
-        # sos = signal.butter(10, 80, 'hp', fs=sr, output='sos')
-        # audio = signal.sosfilt(sos, audio)
 
         # Normalise RMS
         target_rms = 0.1
@@ -219,17 +206,22 @@ def voice_chat():
             audio = audio * (target_rms / current_rms)
         audio = np.clip(audio, -1, 1)
 
-        t3 = time.time()
-        print(f"Preprocessing: {t3 - t2:.2f}s")
-
-        # Transcribe
+        # Transcribe with language forcing
         if STT_BACKEND == "groq":
             files = {'file': ('audio.wav', audio_bytes, 'audio/wav')}
+            data = {
+                "model": "whisper-large-v3",
+                "response_format": "verbose_json"
+            }
+            # Force language if user selected a valid one
+            if user_lang and user_lang in ["en", "hi"]:
+                data["language"] = user_lang
+
             resp = requests.post(
                 "https://api.groq.com/openai/v1/audio/transcriptions",
                 headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
                 files=files,
-                data={"model": "whisper-large-v3", "response_format": "verbose_json"}
+                data=data
             )
             if resp.status_code != 200:
                 raise Exception(f"Groq STT error: {resp.text}")
@@ -237,15 +229,15 @@ def voice_chat():
             user_text = result["text"].strip()
             detected_lang = result.get("language")
         else:
-            segments, info = model.transcribe(audio)
+            # Local Whisper: force language if provided
+            transcribe_kwargs = {}
+            if user_lang and user_lang in ["en", "hi"]:
+                transcribe_kwargs["language"] = user_lang
+            segments, info = model.transcribe(audio, **transcribe_kwargs)
             user_text = " ".join(seg.text for seg in segments).strip()
             detected_lang = info.language if info else None
 
-        t4 = time.time()
-        print(f"STT ({STT_BACKEND}): {t4 - t3:.2f}s, language: {detected_lang}")
-        print("Transcribed text:", user_text)
-
-        # If user explicitly selected a language, override detected language
+        # Override detected language with user's selected language (if any)
         if user_lang:
             detected_lang = user_lang
 
@@ -255,13 +247,8 @@ def voice_chat():
                 "assistant": "I couldn't hear you clearly. Please speak again."
             })
 
-        # Get assistant reply – pass detected language
+        # Get assistant reply – pass forced language
         reply = ask_groq(conversation_id, user_text, detected_lang)
-        t5 = time.time()
-        print(f"LLM: {t5 - t4:.2f}s")
-
-        total_time = time.time() - total_start
-        print(f"TOTAL backend time: {total_time:.2f}s")
         return jsonify({
             "user": user_text,
             "assistant": reply,
@@ -271,3 +258,13 @@ def voice_chat():
     except Exception as e:
         print("VOICE API ERROR:", e)
         return jsonify({"error": str(e)}), 500
+
+@voice_bp.route("/set_project_root", methods=["POST"])
+def set_project_root():
+    data = request.json
+    path = data.get("path")
+    if not path:
+        return jsonify({"error": "Missing 'path' parameter"}), 400
+    from backend.services.vscode_automation import set_project_root as set_root
+    result = set_root(path)
+    return jsonify({"message": result})

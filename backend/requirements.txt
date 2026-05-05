@@ -7,3 +7,9 @@ faster-whisper
 sounddevice
 numpy
 pyttsx3
+
+langchain
+langchain-groq
+langchain-community
+chromadb
+tiktoken

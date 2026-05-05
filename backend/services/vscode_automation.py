@@ -175,33 +175,28 @@ def generate_code(prompt: str, language: str = "python") -> str:
     return code.strip()
 
 def write_code_from_description(description: str, filename: str = None) -> str:
-    """Generate code and write to file. Returns only confirmation."""
+    """Generate code and write to file. If filename is None, use current file or create new."""
     current = get_current_folder()
-    # Detect language
-    lang = "python"
-    if "javascript" in description.lower() or "js" in description.lower():
-        lang = "javascript"
-    elif "java" in description.lower():
-        lang = "java"
-    elif "html" in description.lower():
-        lang = "html"
-
-    # Auto filename if not provided
+    
+    # If no filename provided, try to use the current file
     if not filename:
-        ext_map = {"python": ".py", "javascript": ".js", "java": ".java", "html": ".html"}
-        ext = ext_map.get(lang, ".txt")
-        filename = f"generated_code{ext}"
-
+        global _current_file
+        if _current_file and _current_file.parent == current:
+            filename = _current_file.name
+        else:
+            # Create a new file with auto name
+            lang = "python"
+            if "javascript" in description.lower() or "js" in description.lower():
+                lang = "javascript"
+            elif "java" in description.lower():
+                lang = "java"
+            ext_map = {"python": ".py", "javascript": ".js", "java": ".java", "html": ".html"}
+            ext = ext_map.get(lang, ".txt")
+            filename = f"generated_code{ext}"
+    
     # Generate code
     code = generate_code(description, lang)
-
-    # Write to file
     file_path = current / filename
-    try:
-        file_path.parent.mkdir(parents=True, exist_ok=True)
-        file_path.write_text(code, encoding="utf-8")
-        global _current_file
-        _current_file = file_path
-        return f"Done writing the {lang} code to {filename}"
-    except Exception as e:
-        return f"Failed to write code: {e}"
+    file_path.write_text(code, encoding="utf-8")
+    _current_file = file_path
+    return f"Done writing the {lang} code to {filename}"

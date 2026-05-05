@@ -384,9 +384,6 @@
 
 ///////////////////////////////
 
-
-
-
 import { useRef, useState, useEffect, Suspense } from "react";
 import ReactMarkdown from 'react-markdown';
 import { v4 as uuidv4 } from "uuid";
@@ -400,10 +397,8 @@ import {
 import Avatar from "./AVtaraUIpart";
 import VoiceAssistant from "./VoiceAssPart";
 
-// 🎥 Camera Manager
 function CameraManager({ closeView }) {
   const { camera } = useThree();
-
   useEffect(() => {
     if (closeView) {
       camera.position.set(0, 4.6, 2.4);
@@ -413,69 +408,82 @@ function CameraManager({ closeView }) {
       camera.lookAt(0, 1.2, 0);
     }
   }, [closeView, camera]);
-
   return null;
 }
 
 export default function AppWithAvatar() {
-  // ================= CHAT =================
   const [conversations, setConversations] = useState([
     { id: uuidv4(), name: "New Chat", messages: [] },
   ]);
   const [currentChatId, setCurrentChatId] = useState(conversations[0].id);
+  const [currentUserText, setCurrentUserText] = useState("");
+  const [selectedLanguage, setSelectedLanguage] = useState("en");
+  const [mode, setMode] = useState("friend");   // "friend" or "boss"
 
   const currentChat = conversations.find(c => c.id === currentChatId);
   const messages = currentChat ? currentChat.messages : [];
 
-  // Temporary user message shown while recording/processing
-  const [currentUserText, setCurrentUserText] = useState("");
-
-  // Language state
-  const [selectedLanguage, setSelectedLanguage] = useState("en");
-
-  function handleNewMessage({ user, assistant }) {
-    // Append the user message (final) and assistant message to the conversation
+  function handleNewMessage({ user, assistant, isStreaming = false, updateLast = false }) {
     setConversations(prev =>
-      prev.map(conv =>
-        conv.id === currentChatId
-          ? {
-              ...conv,
-              messages: [
-                ...conv.messages,
-                { role: "user", text: user },
-                { role: "ai", text: assistant },
-              ],
-            }
-          : conv
-      )
+      prev.map(conv => {
+        if (conv.id !== currentChatId) return conv;
+        let newMessages = [...conv.messages];
+        if (updateLast && newMessages.length > 0 && newMessages[newMessages.length - 1].role === "ai") {
+          newMessages[newMessages.length - 1] = {
+            ...newMessages[newMessages.length - 1],
+            text: assistant,
+            isStreaming
+          };
+        } else {
+          if (user && assistant) {
+            newMessages.push({ role: "user", text: user });
+            newMessages.push({ role: "ai", text: assistant, isStreaming });
+          } else if (assistant && !user) {
+            newMessages.push({ role: "ai", text: assistant, isStreaming });
+          } else if (user && !assistant) {
+            newMessages.push({ role: "user", text: user });
+          }
+        }
+        return { ...conv, messages: newMessages };
+      })
     );
-    // Clear the temporary user text
-    setCurrentUserText("");
+    if (!isStreaming && user) setCurrentUserText("");
   }
 
   function createNewChat() {
     const newChat = { id: uuidv4(), name: "New Chat", messages: [] };
     setConversations([...conversations, newChat]);
     setCurrentChatId(newChat.id);
-    setCurrentUserText(""); // clear pending text
+    setCurrentUserText("");
+    setMode("friend");   // reset mode for new chat
   }
 
   function switchChat(id) {
     setCurrentChatId(id);
-    setCurrentUserText(""); // clear pending text when switching chats
+    setCurrentUserText("");
+    // Mode is per conversation; you could store mode in conversation state if needed.
+    // For simplicity, we keep a global mode; you may want to reset or load per chat.
   }
 
   function renameChat(id, newName) {
     setConversations(prev =>
-      prev.map(conv =>
-        conv.id === id ? { ...conv, name: newName } : conv
-      )
+      prev.map(conv => conv.id === id ? { ...conv, name: newName } : conv)
     );
   }
 
-  // ================= AVATAR =================
   const [avatarTalking, setAvatarTalking] = useState(false);
   const [closeView, setCloseView] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [editingChatId, setEditingChatId] = useState(null);
+  const [editName, setEditName] = useState("");
+  const [bg, setBg] = useState("/christmas_photo_studio_01_4k.hdr");
+  const [openMain, setOpenMain] = useState(false);
+  const [openBg, setOpenBg] = useState(false);
+  const backgrounds = [
+    { name: "Studio", url: "/christmas_photo_studio_01_4k.hdr", preview: "/preview1.jpg" },
+    { name: "Bay", url: "/golden_bay_4k.hdr", preview: "/preview2.jpg" },
+    { name: "Room", url: "/ferndale_studio_11_4k.hdr", preview: "/preview3.jpg" },
+  ];
 
   const {
     isRecording,
@@ -489,223 +497,63 @@ export default function AppWithAvatar() {
     onNewMessage: handleNewMessage,
     onSpeakingChange: setAvatarTalking,
     language: selectedLanguage,
-    // When user starts recording, we clear any previous temporary text
+    mode: mode,
+    onModeChange: setMode,
     onRecordingStart: () => setCurrentUserText(""),
-    // When we get the final user transcript (before sending to LLM)
     onUserTranscript: (text) => setCurrentUserText(text),
   });
 
-  // ================= SIDEBAR =================
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [editingChatId, setEditingChatId] = useState(null);
-  const [editName, setEditName] = useState("");
-
-  // ================= BACKGROUND =================
-  const [bg, setBg] = useState("/christmas_photo_studio_01_4k.hdr");
-  const [openMain, setOpenMain] = useState(false);
-  const [openBg, setOpenBg] = useState(false);
-
-  const backgrounds = [
-    { name: "Studio", url: "/christmas_photo_studio_01_4k.hdr", preview: "/preview1.jpg" },
-    { name: "Bay", url: "/golden_bay_4k.hdr", preview: "/preview2.jpg" },
-    { name: "Room", url: "/ferndale_studio_11_4k.hdr", preview: "/preview3.jpg" },
-  ];
-
   return (
     <div className="w-screen h-screen flex bg-black">
-      {/* ================= SIDEBAR ================= */}
-      <div
-        className={`absolute left-4 top-4 h-[90%] w-72
-        bg-white/10 backdrop-blur-md text-white
-        p-4 flex flex-col gap-4 rounded-2xl
-        border border-white/20 shadow-xl
-        transition-all duration-300 z-20
-        ${sidebarOpen ? "translate-x-0" : "-translate-x-[110%]"}`}
-      >
-        <div className="flex justify-between">
-          <span className="font-semibold text-lg">Chats</span>
-          <button onClick={() => setSidebarOpen(false)}>❌</button>
-        </div>
-
-        <button onClick={createNewChat} className="bg-white/10 p-2 rounded-lg">
-          + New Chat
-        </button>
-
-        {/* Language Selector */}
-        <div className="flex flex-col gap-1">
-          <label htmlFor="language" className="text-sm">Language</label>
-          <select
-            id="language"
-            value={selectedLanguage}
-            onChange={(e) => setSelectedLanguage(e.target.value)}
-            className="bg-white/20 p-2 rounded"
-          >
-            <option value="en">English</option>
-            <option value="hi">Hindi</option>
-          </select>
-        </div>
-
-        {!isRecording ? (
-          <button onClick={startRecording} className="bg-green-500 p-2 rounded-lg">
-            🎙 Start
-          </button>
-        ) : (
-          <button onClick={() => stopRecording(true)} className="bg-red-500 p-2 rounded-lg">
-            ⏹ Stop
-          </button>
-        )}
-
-        <button onClick={() => setCloseView(v => !v)} className="bg-white/10 p-2 rounded-lg">
-          Toggle View
-        </button>
-
-        {/* Chats */}
+      <div className={`absolute left-4 top-4 h-[90%] w-72 bg-white/10 backdrop-blur-md text-white p-4 flex flex-col gap-4 rounded-2xl border border-white/20 shadow-xl transition-all duration-300 z-20 ${sidebarOpen ? "translate-x-0" : "-translate-x-[110%]"}`}>
+        <div className="flex justify-between"><span className="font-semibold text-lg">Chats</span><button onClick={() => setSidebarOpen(false)}>❌</button></div>
+        <button onClick={createNewChat} className="bg-white/10 p-2 rounded-lg">+ New Chat</button>
+        <div className="flex flex-col gap-1"><label htmlFor="language" className="text-sm">Language</label>
+        <select id="language" value={selectedLanguage} onChange={(e) => setSelectedLanguage(e.target.value)} className="bg-white/20 p-2 rounded"><option value="en">English</option><option value="hi">Hindi</option></select></div>
+        {!isRecording ? <button onClick={startRecording} className="bg-green-500 p-2 rounded-lg">🎙 Start</button> : <button onClick={() => stopRecording(true)} className="bg-red-500 p-2 rounded-lg">⏹ Stop</button>}
+        <button onClick={() => setCloseView(v => !v)} className="bg-white/10 p-2 rounded-lg">Toggle View</button>
         <div className="flex-1 overflow-y-auto">
           {conversations.map(conv => (
-            <div
-              key={conv.id}
-              className={`p-2 rounded cursor-pointer flex justify-between items-center ${
-                conv.id === currentChatId ? "bg-white/20" : ""
-              }`}
-            >
+            <div key={conv.id} className={`p-2 rounded cursor-pointer flex justify-between items-center ${conv.id === currentChatId ? "bg-white/20" : ""}`}>
               {editingChatId === conv.id ? (
-                <input
-                  type="text"
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  onBlur={() => {
-                    if (editName.trim()) renameChat(conv.id, editName);
-                    setEditingChatId(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      if (editName.trim()) renameChat(conv.id, editName);
-                      setEditingChatId(null);
-                    }
-                  }}
-                  className="bg-black/50 text-white px-2 py-1 rounded"
-                  autoFocus
-                />
+                <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} onBlur={() => { if (editName.trim()) renameChat(conv.id, editName); setEditingChatId(null); }} onKeyDown={(e) => { if (e.key === "Enter") { if (editName.trim()) renameChat(conv.id, editName); setEditingChatId(null); } }} className="bg-black/50 text-white px-2 py-1 rounded" autoFocus />
               ) : (
-                <span onClick={() => switchChat(conv.id)} className="flex-1">
-                  {conv.name}
-                </span>
+                <span onClick={() => switchChat(conv.id)} className="flex-1">{conv.name}</span>
               )}
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setEditingChatId(conv.id);
-                  setEditName(conv.name);
-                }}
-                className="text-xs text-gray-300 hover:text-white"
-              >
-                ✏️
-              </button>
+              <button onClick={(e) => { e.stopPropagation(); setEditingChatId(conv.id); setEditName(conv.name); }} className="text-xs text-gray-300 hover:text-white">✏️</button>
             </div>
           ))}
         </div>
       </div>
-
-      {/* OPEN BUTTON */}
-      {!sidebarOpen && (
-        <button
-          onClick={() => setSidebarOpen(true)}
-          className="absolute left-4 top-4 z-20 bg-white/10 px-4 py-2 rounded-xl text-white"
-        >
-          ☰
-        </button>
-      )}
-
-      {/* ================= MAIN ================= */}
+      {!sidebarOpen && <button onClick={() => setSidebarOpen(true)} className="absolute left-4 top-4 z-20 bg-white/10 px-4 py-2 rounded-xl text-white">☰</button>}
       <div className="flex-1 relative">
-        {/* 💬 CHAT CARD – positioned on the RIGHT side */}
-        <div className="absolute bottom-6 right-6 w-[500px] max-h-[300px]
-                        bg-white/10 backdrop-blur-md text-white
-                        rounded-2xl p-4 overflow-y-auto
-                        border border-white/20 shadow-xl z-10 space-y-2">
+        {/* Mode indicator */}
+        <div className="absolute top-4 right-4 z-20 text-xs bg-black/50 px-3 py-1 rounded-full">
+          {mode === "boss" ? "🔴 Boss Mode" : "🔵 Friend Mode"}
+        </div>
+        <div className="absolute bottom-6 right-6 w-[500px] max-h-[300px] bg-white/10 backdrop-blur-md text-white rounded-2xl p-4 overflow-y-auto border border-white/20 shadow-xl z-10 space-y-2">
           {isRecording && <div className="text-red-400 text-sm">🔴 Recording...</div>}
           {isProcessing && <div className="text-yellow-400 text-sm">⚙️ Processing...</div>}
           {isThinking && <div className="text-orange-400 text-sm">🤔 Thinking...</div>}
           {avatarTalking && <div className="text-green-400 text-sm">🗣 Speaking...</div>}
-
-          {messages.length === 0 && !currentUserText && (
-            <div className="text-center text-gray-400">No messages yet</div>
-          )}
-
-          {/* Render all messages */}
+          {messages.length === 0 && !currentUserText && <div className="text-center text-gray-400">No messages yet</div>}
           {messages.map((m, i) => (
-            <div
-              key={i}
-              className={`flex ${
-                m.role === "user" ? "justify-end" : "justify-start"
-              }`}
-            >
-              <div
-                className={`px-3 py-2 rounded-xl max-w-[70%] ${
-                  m.role === "user"
-                    ? "bg-blue-500"
-                    : "bg-white/20"
-                }`}
-              >
+            <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+              <div className={`px-3 py-2 rounded-xl max-w-[70%] ${m.role === "user" ? "bg-blue-500" : "bg-white/20"} ${m.isStreaming ? "border-l-4 border-green-400" : ""}`}>
                 <ReactMarkdown>{m.text}</ReactMarkdown>
               </div>
             </div>
           ))}
-
-          {/* Show temporary user message while recording/processing */}
-          {currentUserText && (
-            <div className="flex justify-end">
-              <div className="px-3 py-2 rounded-xl max-w-[70%] bg-blue-500">
-                {currentUserText}
-              </div>
-            </div>
-          )}
+          {currentUserText && <div className="flex justify-end"><div className="px-3 py-2 rounded-xl max-w-[70%] bg-blue-500">{currentUserText}</div></div>}
         </div>
-
-        {/* RIGHT PANEL (Features) – unchanged */}
         <div className="absolute right-6 top-1/4 flex flex-col gap-4 z-10">
-          <div
-            onClick={() => setOpenMain(!openMain)}
-            className="w-44 h-20 bg-white/10 backdrop-blur-md text-white rounded-2xl p-4 cursor-pointer"
-          >
-            Features ⬇️
-          </div>
-          {openMain && (
-            <div
-              onClick={() => setOpenBg(!openBg)}
-              className="w-44 h-20 bg-white/10 backdrop-blur-md text-white rounded-2xl p-4 cursor-pointer"
-            >
-              Background ⬇️
-            </div>
-          )}
-          {openBg && (
-            <div className="max-h-64 overflow-y-auto flex flex-col gap-3">
-              {backgrounds.map((item, i) => (
-                <div
-                  key={i}
-                  onClick={() => setBg(item.url)}
-                  className="w-44 h-28 rounded-xl overflow-hidden cursor-pointer"
-                >
-                  <div
-                    className="w-full h-full bg-cover bg-center flex items-end"
-                    style={{ backgroundImage: `url(${item.preview})` }}
-                  >
-                    <div className="w-full bg-black/50 text-white p-2">
-                      {item.name}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <div onClick={() => setOpenMain(!openMain)} className="w-44 h-20 bg-white/10 backdrop-blur-md text-white rounded-2xl p-4 cursor-pointer">Features ⬇️</div>
+          {openMain && <div onClick={() => setOpenBg(!openBg)} className="w-44 h-20 bg-white/10 backdrop-blur-md text-white rounded-2xl p-4 cursor-pointer">Background ⬇️</div>}
+          {openBg && (<div className="max-h-64 overflow-y-auto flex flex-col gap-3">{backgrounds.map((item, i) => (<div key={i} onClick={() => setBg(item.url)} className="w-44 h-28 rounded-xl overflow-hidden cursor-pointer"><div className="w-full h-full bg-cover bg-center flex items-end" style={{ backgroundImage: `url(${item.preview})` }}><div className="w-full bg-black/50 text-white p-2">{item.name}</div></div></div>))}</div>)}
         </div>
-
-        {/* ================= 3D ================= */}
         <Canvas camera={{ position: [0, 1.6, 3], fov: 38 }}>
           <CameraManager closeView={closeView} />
-          <Suspense fallback={null}>
-            <Environment files={bg} background intensity={1} />
-          </Suspense>
+          <Suspense fallback={null}><Environment files={bg} background intensity={1} /></Suspense>
           <ambientLight intensity={0.3} />
           <directionalLight position={[2, 5, 2]} intensity={0.8} />
           <Sparkles count={30} scale={6} size={2} speed={0.2} />

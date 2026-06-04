@@ -12,6 +12,7 @@ dist
 dist-ssr
 *.local
 .env
+config.py
 
 # Editor directories and files
 .vscode/*

@@ -418,7 +418,6 @@ export default function AppWithAvatar() {
   const [currentChatId, setCurrentChatId] = useState(conversations[0].id);
   const [currentUserText, setCurrentUserText] = useState("");
   const [selectedLanguage, setSelectedLanguage] = useState("en");
-  const [mode, setMode] = useState("friend");   // "friend" or "boss"
 
   const currentChat = conversations.find(c => c.id === currentChatId);
   const messages = currentChat ? currentChat.messages : [];
@@ -455,7 +454,6 @@ export default function AppWithAvatar() {
     setConversations([...conversations, newChat]);
     setCurrentChatId(newChat.id);
     setCurrentUserText("");
-    setMode("friend");   // reset mode for new chat
   }
 
   function switchChat(id) {
@@ -497,8 +495,6 @@ export default function AppWithAvatar() {
     onNewMessage: handleNewMessage,
     onSpeakingChange: setAvatarTalking,
     language: selectedLanguage,
-    mode: mode,
-    onModeChange: setMode,
     onRecordingStart: () => setCurrentUserText(""),
     onUserTranscript: (text) => setCurrentUserText(text),
   });
@@ -527,10 +523,6 @@ export default function AppWithAvatar() {
       </div>
       {!sidebarOpen && <button onClick={() => setSidebarOpen(true)} className="absolute left-4 top-4 z-20 bg-white/10 px-4 py-2 rounded-xl text-white">☰</button>}
       <div className="flex-1 relative">
-        {/* Mode indicator */}
-        <div className="absolute top-4 right-4 z-20 text-xs bg-black/50 px-3 py-1 rounded-full">
-          {mode === "boss" ? "🔴 Boss Mode" : "🔵 Friend Mode"}
-        </div>
         <div className="absolute bottom-6 right-6 w-[500px] max-h-[300px] bg-white/10 backdrop-blur-md text-white rounded-2xl p-4 overflow-y-auto border border-white/20 shadow-xl z-10 space-y-2">
           {isRecording && <div className="text-red-400 text-sm">🔴 Recording...</div>}
           {isProcessing && <div className="text-yellow-400 text-sm">⚙️ Processing...</div>}

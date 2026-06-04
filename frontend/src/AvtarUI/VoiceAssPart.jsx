@@ -457,19 +457,19 @@ export default function VoiceAssistant({
       }
       const rms = Math.sqrt(sum / data.length);
       const crestFactor = peak / (rms + 1e-6);
-      // Reject impulsive sounds (clicks, bottle sounds) with crest factor > 20
-      if (crestFactor > 20) {
+      // Reject impulsive sounds (clicks, bottle sounds) with crest factor > 15
+      if (crestFactor > 15) {
         audioBufferRef.current = [];
         speechHoldRef.current = false;
         if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
         return;
       }
       // Update noise floor very slowly
-      if (!speechHoldRef.current && rms < 0.015) {
+      if (!speechHoldRef.current && rms < 0.03) {
         noiseFloorRef.current = noiseFloorRef.current * 0.99 + rms * 0.01;
       }
-      // Increased threshold to 0.025 (was 0.008) for less sensitivity
-      const threshold = Math.max(0.025, noiseFloorRef.current * 3);
+      // Increased threshold to 0.04 for less sensitivity to background noise
+      const threshold = Math.max(0.04, noiseFloorRef.current * 4);
       if (rms > threshold) {
         if (!speechHoldRef.current) {
           speechHoldRef.current = true;
@@ -479,8 +479,8 @@ export default function VoiceAssistant({
       } else {
         if (speechHoldRef.current) {
           const speechDuration = Date.now() - speechStartTime;
-          // Increased minimum speech duration to 200ms (was 80ms)
-          if (speechDuration > 200) {
+          // Increased minimum speech duration to 400ms to ignore short noises/coughs
+          if (speechDuration > 400) {
             speechHoldRef.current = false;
             silenceTimerRef.current = setTimeout(() => sendAudioBuffer(), 600);
           } else {

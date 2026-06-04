@@ -26,11 +26,12 @@ app.register_blueprint(voice_bp)
 app.register_blueprint(chat_bp)
 
 from backend.services.vscode_automation import set_project_root
-set_project_root("D:/testingAVA")
+import os
+default_root = os.environ.get("PROJECT_ROOT", os.path.expanduser("~"))
+set_project_root(default_root)
 
 
-
-socketio = SocketIO(app, async_mode="threading",cors_allowed_origins="http://localhost:5173")
+socketio.init_app(app, async_mode="threading", cors_allowed_origins="http://localhost:5173")
 
 if __name__ == "__main__":
     socketio.run(app, host="0.0.0.0", port=8000, debug=True)

@@ -97,3 +97,57 @@ def clean_temp_files() -> str:
                     except:
                         pass
     return f"Cleaned {deleted} temporary files"
+
+def take_screenshot() -> str:
+    try:
+        from PIL import ImageGrab
+        import base64
+        import io
+        screenshot = ImageGrab.grab()
+        buffered = io.BytesIO()
+        screenshot.save(buffered, format="JPEG")
+        img_str = base64.b64encode(buffered.getvalue()).decode()
+        return f"Screenshot taken. Here is the context in base64: {img_str[:50]}... (omitted for size)"
+    except Exception as e:
+        return f"Failed to take screenshot: {e}"
+
+def control_media(action: str) -> str:
+    """Control media playback (play/pause/next/prev)."""
+    import pyautogui
+    actions = {
+        "play": "playpause",
+        "pause": "playpause",
+        "next": "nexttrack",
+        "previous": "prevtrack",
+        "prev": "prevtrack"
+    }
+    key = actions.get(action.lower())
+    if key:
+        pyautogui.press(key)
+        return f"Executed media command: {action}"
+    return f"Unknown media action: {action}"
+
+def get_system_health() -> str:
+    """Return CPU, RAM, and Battery status."""
+    import psutil
+    cpu = psutil.cpu_percent(interval=0.5)
+    ram = psutil.virtual_memory().percent
+    battery = psutil.sensors_battery()
+    bat_str = f"Battery is at {battery.percent}% {'(Charging)' if battery.power_plugged else '(Not plugged in)'}." if battery else "No battery detected."
+    return f"CPU: {cpu}%, RAM: {ram}%. {bat_str}"
+
+def open_application(app_name: str) -> str:
+    """Open common applications."""
+    import subprocess
+    apps = {
+        "chrome": "start chrome",
+        "notepad": "notepad",
+        "calculator": "calc",
+        "explorer": "explorer",
+        "spotify": "start spotify"
+    }
+    cmd = apps.get(app_name.lower())
+    if cmd:
+        subprocess.Popen(cmd, shell=True)
+        return f"Opened {app_name}"
+    return f"Application {app_name} not found in shortcuts."

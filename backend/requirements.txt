@@ -3,13 +3,23 @@ flask-cors
 python-dotenv
 requests
 pymongo
-faster-whisper
 sounddevice
 numpy
 pyttsx3
 
+# LangChain & LangGraph
 langchain
+langchain-core
 langchain-groq
 langchain-community
+langgraph
 chromadb
 tiktoken
+
+# Automation & System
+psutil
+pyautogui
+pillow
+screen_brightness_control
+pycaw
+comtypes

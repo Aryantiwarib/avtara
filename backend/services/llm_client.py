@@ -32,7 +32,7 @@ import json
 from backend.config import GROQ_API_KEY
 
 URL = "https://api.groq.com/openai/v1/chat/completions"
-MODEL = "openai/gpt-oss-20b"   # fast model
+MODEL = "llama-3.1-8b-instant"   # fast model
 
 def call_llm(messages, max_tokens=500, temperature=0.7):
     """Non‑streaming call (for commands, summaries)."""
